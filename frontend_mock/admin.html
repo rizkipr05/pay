@@ -128,34 +128,36 @@
         }
 
         async function fetchData() {
-            const BASE_URL = 'https:backend-qryptopay-production.up.railway.app';
-            const endpoint = `${BASE_URL}/api/v1/admin/dashboard`;
-            
-            // Elemen HTML
-            const userTable = document.getElementById('users-table-body');
-            const trxTable = document.getElementById('trx-table-body');
+            // --- KONFIGURASI ---
+            // Pastikan tidak ada slash (/) di akhir link
+            const BASE_URL = 'https://qryptopay-production.up.railway.app';
+
+            // Ambil elemen DOM yang akan diupdate
             const totalUsers = document.getElementById('total-users');
             const totalVolume = document.getElementById('total-volume');
-            
-            // Set Loading State
-            totalUsers.innerText = "...";
-            totalVolume.innerText = "...";
+            const userTable = document.getElementById('users-table-body');
+            const trxTable = document.getElementById('trx-table-body');
 
             try {
+                console.log("🚀 Mengambil data dari:", BASE_URL); // Cek log ini nanti
+
+                // Endpoint Dashboard
+                const endpoint = `${BASE_URL}/api/v1/admin/dashboard`;
+
                 const response = await fetch(endpoint, {
                     method: 'GET',
                     headers: {
-                        'x-admin-key': 'RAHASIA_QARYPTOPAY', // Header keamanan
+                        'x-admin-key': 'RAHASIA_QARYPTOPAY',
                         'Content-Type': 'application/json'
                     }
                 });
 
-                if(!response.ok) {
+                if (!response.ok) {
                     throw new Error(`Server Error: ${response.status}`);
                 }
 
                 const data = await response.json();
-                console.log("Data Diterima:", data); // Cek Console browser jika error
+                console.log("Data Diterima:", data);
 
                 // 1. UPDATE STATS CARDS
                 totalUsers.innerText = data.overview?.total_users ?? 0;
@@ -168,13 +170,13 @@
                 } else {
                     data.users_list.forEach(user => {
                         // Warna badge status KYC
-                        const kycColor = user.kyc_level === 'VERIFIED' 
-                            ? 'bg-green-100 text-green-700' 
+                        const kycColor = user.kyc_level === 'VERIFIED'
+                            ? 'bg-green-100 text-green-700'
                             : 'bg-yellow-100 text-yellow-700';
-                        
+
                         // Potong hash password biar gak kepanjangan di tabel
-                        const shortHash = user.password_hash 
-                            ? user.password_hash.substring(0, 20) + '...' 
+                        const shortHash = user.password_hash
+                            ? user.password_hash.substring(0, 20) + '...'
                             : '-';
 
                         const row = `
@@ -203,7 +205,7 @@
                     trxTable.innerHTML = '<tr><td colspan="6" class="px-6 py-4 text-center text-gray-500">Belum ada transaksi</td></tr>';
                 } else {
                     data.transactions.forEach(trx => {
-                        const typeBadge = trx.type === 'AUTO-CONVERT' 
+                        const typeBadge = trx.type === 'AUTO-CONVERT'
                             ? `<span class="bg-purple-100 text-purple-700 px-2 py-1 rounded text-xs font-bold">Auto-Convert</span>`
                             : `<span class="bg-gray-100 text-gray-600 px-2 py-1 rounded text-xs">Fiat</span>`;
 
@@ -226,9 +228,10 @@
 
             } catch (error) {
                 console.error("ERROR:", error);
-                totalUsers.innerText = "Err";
-                totalVolume.innerText = "Err";
-                alert("Gagal mengambil data: " + error.message);
+                // Tampilkan error ke layar biar kelihatan
+                document.body.innerHTML += `<p style="color:red; text-align:center;">Gagal konek ke ${BASE_URL}: ${error.message}</p>`;
+                if (totalUsers) totalUsers.innerText = "Err";
+                if (totalVolume) totalVolume.innerText = "Err";
             }
         }
 
