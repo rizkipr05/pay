@@ -1,41 +1,30 @@
 // lib/database/postgres_client.dart
-import 'dart:io'; // <--- WAJIB ADA: Untuk baca Environment Variable
+import 'dart:io';
 import 'package:postgres/postgres.dart';
 
 class PostgresClient {
   static final PostgresClient _instance = PostgresClient._internal();
   
-  late final Connection _connection;
-  bool _isInitialized = false;
+  // Gunakan Pool untuk manajemen koneksi otomatis
+  late final Pool _pool; 
 
   factory PostgresClient() {
     return _instance;
   }
 
-  PostgresClient._internal();
-
-  Connection get connection {
-    if (!_isInitialized) {
-      throw Exception("Database belum diinisialisasi! Panggil init() dulu.");
-    }
-    return _connection;
-  }
-
-  Future<void> init() async {
-    if (_isInitialized) return;
-
-    // 1. AMBIL KONFIGURASI DARI ENVIRONMENT (Railway)
-    // Jika tidak ada (sedang di laptop), pakai default 'localhost'
+  PostgresClient._internal() {
+    // 1. Ambil Settingan Environment
     final dbHost = Platform.environment['DB_HOST'] ?? 'localhost';
     final dbPort = int.tryParse(Platform.environment['DB_PORT'] ?? '5432') ?? 5432;
     final dbName = Platform.environment['DB_NAME'] ?? 'qryptopay_db';
     final dbUser = Platform.environment['DB_USER'] ?? 'postgres';
-    final dbPass = Platform.environment['DB_PASSWORD'] ?? 'password'; 
+    final dbPass = Platform.environment['DB_PASSWORD'] ?? 'password';
 
-    print("🔌 Menghubungkan ke Database ($dbHost)...");
-    
-    try {
-      _connection = await Connection.open(
+    print("🏊 Menyiapkan Database Pool ke ($dbHost)...");
+
+    // 2. Buat Pool (PERBAIKAN: Gunakan .withEndpoints dan List [])
+    _pool = Pool.withEndpoints(
+      [
         Endpoint(
           host: dbHost,
           port: dbPort,
@@ -43,18 +32,25 @@ class PostgresClient {
           username: dbUser,
           password: dbPass,
         ),
-        settings: ConnectionSettings(
-          // PENTING: Railway butuh SSL Mode 'disable' atau 'require' tergantung settingan
-          // Kita set disable dulu agar aman untuk koneksi internal
-          sslMode: SslMode.disable, 
-        ),
-      );
+      ],
+      settings: PoolSettings(
+        maxConnectionCount: 5, // Batasi maksimal 5 koneksi
+      ),
+    );
+  }
 
-      _isInitialized = true;
-      print("✅ Database Terhubung!");
-    } catch (e) {
-      print("❌ Gagal Konek Database: $e");
-      // Jangan rethrow error agar server tidak langsung mati (bisa retry nanti)
-    }
+  // Getter Connection (mengembalikan Pool)
+  Pool get connection => _pool;
+
+  // Method INIT kosong (Biar middleware lama tidak error saat panggil ini)
+  Future<void> init() async {
+    print("✅ Database Pool Siap (Auto-Connect)!");
+  }
+
+  // PERBAIKAN PENTING:
+  // Kita tambahkan helper 'query' agar file 'transactions.dart' kamu yang lama 
+  // (yang memanggil db.query) TETAP BISA JALAN dan tidak crash.
+  Future<Result> query(String sql, {Map<String, dynamic>? params}) async {
+    return _pool.execute(Sql.named(sql), parameters: params);
   }
 }
