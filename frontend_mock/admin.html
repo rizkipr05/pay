@@ -128,7 +128,8 @@
         }
 
         async function fetchData() {
-            const endpoint = 'http://localhost:8080/api/v1/admin/dashboard';
+            const BASE_URL = 'https:backend-qryptopay-production.up.railway.app';
+            const endpoint = `${BASE_URL}/api/v1/admin/dashboard`;
             
             // Elemen HTML
             const userTable = document.getElementById('users-table-body');
