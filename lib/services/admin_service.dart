@@ -1,5 +1,5 @@
 // lib/services/admin_service.dart
-import 'package:postgres/postgres.dart';
+import 'package:postgres/postgres.dart'; // <--- WAJIB ADA (Untuk Sql.named)
 import '../database/postgres_client.dart';
 
 class AdminService {
@@ -9,40 +9,51 @@ class AdminService {
 
   Future<Map<String, dynamic>> getDashboardStats() async {
     try {
-      final conn = _db.connection; 
+      print("📊 AdminService: Mengambil data dashboard...");
 
-      // 1. Hitung Total User
-      final totalUsersRes = await conn.execute(Sql.named('SELECT COUNT(*) FROM users'));
-      final totalUsers = totalUsersRes.first[0] as int;
+      // 1. Hitung Total Users
+      // Kita pakai _db.connection (itu adalah Pool) lalu .execute
+      final resultUsers = await _db.connection.execute(
+        Sql.named('SELECT COUNT(*) FROM users'),
+      );
+      final totalUsers = resultUsers.first[0] as int;
 
       // 2. Hitung Total Transaksi
-      final totalTxRes = await conn.execute(Sql.named('SELECT COUNT(*) FROM payments'));
-      final totalTx = totalTxRes.first[0] as int;
+      // (Pastikan tabel transactions ada, kalau belum ada kita anggap 0)
+      int totalTrx = 0;
+      double volume = 0;
+      
+      try {
+        final resultTrx = await _db.connection.execute(
+          Sql.named('SELECT COUNT(*) FROM transactions'),
+        );
+        totalTrx = resultTrx.first[0] as int;
 
-      // 3. Hitung Volume Transaksi (Total Uang)
-      // Gunakan COALESCE(SUM(...), 0) agar kalau tidak ada data, hasilnya 0 (bukan null)
-      final volumeRes = await conn.execute(
-        Sql.named("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE status = 'SUCCESS'")
-      );
-      
-      final rawVolume = volumeRes.first[0]; 
-      
-      // Parsing aman (karena database kadang balikin String, int, atau double)
-      double volume = 0.0;
-      if (rawVolume is num) {
-        volume = rawVolume.toDouble();
-      } else if (rawVolume is String) {
-        volume = double.tryParse(rawVolume) ?? 0.0;
+        // 3. Hitung Volume (Total uang)
+        final resultVol = await _db.connection.execute(
+           Sql.named('SELECT COALESCE(SUM(amount), 0) FROM transactions'),
+        );
+        // Handle konversi tipe data numeric Postgres ke Dart
+        volume = double.tryParse(resultVol.first[0].toString()) ?? 0.0;
+        
+      } catch (e) {
+        // Kalau tabel transactions belum ada, biarkan 0 (jangan crash)
+        print("⚠️ Tabel transactions mungkin belum ada: $e");
       }
+
+      print("✅ Data didapat: Users=$totalUsers, Trx=$totalTrx");
 
       return {
         'total_users': totalUsers,
-        'total_transactions': totalTx,
+        'total_transactions': totalTrx,
         'transaction_volume': volume,
+        'server_time': DateTime.now().toIso8601String(),
       };
+
     } catch (e) {
-      print("❌ ERROR di AdminService: $e");
-      rethrow; // Lempar error ke dashboard.dart biar ditangkap di sana
+      print("🔥 Error di AdminService: $e");
+      // Lempar error ke dashboard.dart agar ditangkap try-catch di sana
+      throw Exception("Gagal query database: $e");
     }
   }
 }
