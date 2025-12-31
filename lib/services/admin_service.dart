@@ -7,7 +7,7 @@ class AdminService {
 
   AdminService(this._db);
 
-  /// Helper untuk mengubah apapun (BigInt/String/Int) menjadi int aman
+  /// Helper aman untuk konversi ke int
   int _safeInt(dynamic value) {
     if (value == null) return 0;
     if (value is int) return value;
@@ -15,7 +15,7 @@ class AdminService {
     return int.tryParse(value.toString()) ?? 0;
   }
 
-  /// Helper untuk mengubah apapun menjadi double
+  /// Helper aman untuk konversi ke double
   double _safeDouble(dynamic value) {
     if (value == null) return 0.0;
     if (value is double) return value;
@@ -25,29 +25,27 @@ class AdminService {
   }
 
   Future<Map<String, dynamic>> getDashboardStats() async {
-    print("📊 START: Mengambil Stats Dashboard...");
+    print("📊 START: Mengambil Stats Dashboard (Revised)...");
     
-    // Default values (jika DB kosong/error)
     int totalUsers = 0;
     int totalTrx = 0;
     double volume = 0;
 
     try {
-      // 1. Cek User
+      // 1. HITUNG TOTAL USER
       try {
         final resUser = await _db.connection.execute(Sql.named('SELECT COUNT(*) FROM users'));
         if (resUser.isNotEmpty) {
-           // Debug: Print tipe data asli biar tau kenapa crash
-           print("DEBUG USER DATA: ${resUser.first[0]} (Type: ${resUser.first[0].runtimeType})");
            totalUsers = _safeInt(resUser.first[0]);
         }
       } catch (e) {
-        print("⚠️ Gagal hitung users (Mungkin tabel belum ada): $e");
+        print("⚠️ Gagal hitung users: $e");
       }
 
-      // 2. Cek Transaksi
+      // 2. HITUNG TOTAL TRANSAKSI (Tabel: payments)
+      // PERBAIKAN: Gunakan tabel 'payments', bukan 'transactions'
       try {
-        final resTrx = await _db.connection.execute(Sql.named('SELECT COUNT(*) FROM transactions'));
+        final resTrx = await _db.connection.execute(Sql.named('SELECT COUNT(*) FROM payments'));
         if (resTrx.isNotEmpty) {
            totalTrx = _safeInt(resTrx.first[0]);
         }
@@ -55,10 +53,13 @@ class AdminService {
          print("⚠️ Gagal hitung transaksi: $e");
       }
 
-      // 3. Cek Volume
+      // 3. HITUNG VOLUME UANG MASUK (Hanya yang SUCCESS)
+      // PERBAIKAN: 
+      // - Gunakan tabel 'payments'
+      // - Filter WHERE status = 'SUCCESS' (biar transaksi gagal ga dihitung)
       try {
         final resVol = await _db.connection.execute(
-          Sql.named('SELECT COALESCE(SUM(amount), 0) FROM transactions')
+          Sql.named("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE status = 'SUCCESS'")
         );
         if (resVol.isNotEmpty) {
            volume = _safeDouble(resVol.first[0]);
@@ -78,16 +79,14 @@ class AdminService {
       };
 
     } catch (e, stack) {
-      // Tangkap Error Utama agar TIDAK 500 ke Frontend
       print("🔥 FATAL ERROR di AdminService: $e");
       print(stack);
       
-      // Return data kosong daripada bikin frontend crash
       return {
         'status': 'PARTIAL_ERROR',
         'error_msg': e.toString(),
-        'total_users': 0,        // <--- INI PENYEBABNYA
-        'total_transactions': 0, // Backend sengaja kirim 0 kalau Error
+        'total_users': 0,       
+        'total_transactions': 0, 
         'transaction_volume': 0
       };
     }
