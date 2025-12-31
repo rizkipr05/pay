@@ -183,32 +183,31 @@
             }).format(number);
         };
 
-        // --- FUNGSI GANTI HALAMAN (NAVIGASI) ---
+        // --- 1. FUNGSI GANTI HALAMAN (SUDAH DIPERBAIKI) ---
         function switchPage(pageName) {
-            // 1. Sembunyikan Semua Halaman
+            // Sembunyikan Semua Halaman
             document.querySelectorAll('.page-section').forEach(el => el.classList.add('hidden'));
             
-            // 2. Reset Warna Tombol Sidebar
+            // Reset Warna Tombol Sidebar
             document.querySelectorAll('.nav-item').forEach(el => {
                 el.classList.remove('bg-gray-700/50', 'text-blue-400', 'border', 'border-blue-500/30');
                 el.classList.add('text-gray-400', 'hover:bg-gray-700');
             });
 
-            // 3. Tampilkan Halaman yang Dipilih
+            // Tampilkan Halaman yang Dipilih
             document.getElementById(`page-${pageName}`).classList.remove('hidden');
 
-            // 4. Highlight Tombol yang Aktif
+            // Highlight Tombol yang Aktif
             const btn = document.getElementById(`btn-${pageName}`);
             btn.classList.remove('text-gray-400', 'hover:bg-gray-700');
             btn.classList.add('bg-gray-700/50', 'text-blue-400', 'border', 'border-blue-500/30');
 
-            // 5. Khusus Halaman Transaksi: Load Data Asli
-            if (pageName === 'transactions') {
-                fetchTransactions();
-            }
+            // --- LOGIKA FETCH DATA ---
+            if (pageName === 'transactions') fetchTransactions();
+            if (pageName === 'users') fetchUsers(); // <--- INI WAJIB ADA!
         }
 
-        // --- FUNGSI FETCH DASHBOARD STATS ---
+        // --- 2. FUNGSI FETCH DASHBOARD STATS ---
         async function fetchData() {
             const btnIcon = document.getElementById('refresh-icon');
             const statusEl = document.getElementById('status-bar');
@@ -226,11 +225,9 @@
                 const json = await response.json();
                 const stats = json.data; 
 
-                // Update Sidebar Counts
                 document.getElementById('stat-users').innerText = stats.total_users || 0;
                 document.getElementById('stat-trx').innerText = stats.total_transactions || 0;
                 
-                // Update Dashboard Volume
                 const vol = parseFloat(stats.transaction_volume || 0);
                 const volElement = document.getElementById('stat-volume');
                 if(volElement) volElement.innerText = formatRupiah(vol);
@@ -246,13 +243,52 @@
             }
         }
 
-        // --- FUNGSI FETCH DATA TRANSAKSI (TABEL ASLI) ---
+        // --- 3. FUNGSI FETCH USERS (YANG HILANG TADI) ---
+        async function fetchUsers() {
+            const tbody = document.getElementById('users-table-body');
+            // Tampilkan Loading
+            tbody.innerHTML = `<tr><td colspan="5" class="px-6 py-8 text-center"><i class="fa-solid fa-spinner fa-spin text-blue-500"></i> Loading User...</td></tr>`;
+
+            try {
+                const response = await fetch(`${BASE_URL}/api/v1/admin/users`, {
+                    method: 'GET',
+                    headers: { 'x-admin-key': 'RAHASIA_QARYPTOPAY' }
+                });
+
+                const json = await response.json();
+                
+                if (json.data && json.data.length > 0) {
+                    tbody.innerHTML = ''; 
+                    json.data.forEach((user) => {
+                        const roleColor = user.role === 'ADMIN' ? 'text-purple-400 bg-purple-500/10' : 'text-blue-400 bg-blue-500/10';
+                        const statusColor = user.status === 'VERIFIED' ? 'text-green-400' : 'text-yellow-400';
+
+                        const row = `
+                            <tr class="hover:bg-gray-700/30 transition border-b border-gray-700">
+                                <td class="px-6 py-4">#${user.id}</td>
+                                <td class="px-6 py-4 font-medium text-white">${user.name}</td>
+                                <td class="px-6 py-4">${user.email}</td>
+                                <td class="px-6 py-4"><span class="${roleColor} px-2 py-1 rounded text-xs border border-white/5">${user.role}</span></td>
+                                <td class="px-6 py-4 ${statusColor}">${user.status}</td>
+                            </tr>
+                        `;
+                        tbody.innerHTML += row;
+                    });
+                } else {
+                    tbody.innerHTML = `<tr><td colspan="5" class="px-6 py-8 text-center text-gray-500">Tidak ada user terdaftar</td></tr>`;
+                }
+            } catch (e) {
+                console.error("Gagal load user:", e);
+                tbody.innerHTML = `<tr><td colspan="5" class="px-6 py-4 text-center text-red-400">Gagal memuat data user. Pastikan Backend aktif.</td></tr>`;
+            }
+        }
+
+        // --- 4. FUNGSI FETCH TRANSAKSI ---
         async function fetchTransactions() {
             const tbody = document.getElementById('trx-table-body');
             tbody.innerHTML = `<tr><td colspan="5" class="px-6 py-8 text-center"><i class="fa-solid fa-spinner fa-spin text-blue-500"></i> Loading...</td></tr>`;
 
             try {
-                // Panggil Endpoint API Transaction List
                 const response = await fetch(`${BASE_URL}/api/v1/admin/transactions?limit=10`, {
                     method: 'GET',
                     headers: { 'x-admin-key': 'RAHASIA_QARYPTOPAY' }
@@ -261,9 +297,8 @@
                 const json = await response.json();
                 
                 if (json.data && json.data.length > 0) {
-                    tbody.innerHTML = ''; // Kosongkan loading
+                    tbody.innerHTML = ''; 
                     json.data.forEach((trx, index) => {
-                        // Tentukan warna status
                         let statusColor = 'text-gray-400';
                         if(trx.status === 'SUCCESS') statusColor = 'text-green-400';
                         if(trx.status === 'PENDING') statusColor = 'text-yellow-400';

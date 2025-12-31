@@ -13,16 +13,15 @@ Future<Response> onRequest(RequestContext context) async {
   final db = context.read<PostgresClient>();
 
   try {
-    // 2. Query Ambil Semua User
-    // Kita gunakan kolom 'username' sesuai database Railway kamu
+    // 2. QUERY PERBAIKAN: Gunakan 'full_name' bukan 'username'
     final result = await db.connection.execute(
-      Sql.named('SELECT id, username, email, role, kyc_level FROM users ORDER BY id ASC'),
+      Sql.named('SELECT id, full_name, email, role, kyc_level FROM users ORDER BY id ASC'),
     );
 
     final List<Map<String, dynamic>> users = result.map((row) {
       return {
         'id': row[0],
-        'name': row[1] ?? 'No Name',
+        'name': row[1] ?? 'No Name', // row[1] sekarang adalah full_name
         'email': row[2],
         'role': row[3],
         'status': row[4] ?? 'UNVERIFIED',
@@ -36,6 +35,10 @@ Future<Response> onRequest(RequestContext context) async {
 
   } catch (e) {
     print("❌ Error Get Users: $e");
-    return Response.json(statusCode: 500, body: {'error': e.toString()});
+    // Kembalikan JSON Error agar bisa dicek di Postman/Browser
+    return Response.json(
+      statusCode: 500, 
+      body: {'status': 'ERROR', 'error': e.toString()}
+    );
   }
 }
