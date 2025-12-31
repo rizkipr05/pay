@@ -13,7 +13,7 @@ class PostgresClient {
 
   // --- CONSTRUCTOR (Jalan saat pertama kali server nyala) ---
   PostgresClient._internal() {
-    final dbHost = Platform.environment['DB_HOST'] ?? 'localhost';
+    final dbHost = Platform.environment['DB_HOST'] ?? 'postgres.railway.internal';
     final dbPort = int.tryParse(Platform.environment['DB_PORT'] ?? '5432') ?? 5432;
     final dbName = Platform.environment['DB_NAME'] ?? 'qryptopay_db';
     final dbUser = Platform.environment['DB_USER'] ?? 'postgres';
