@@ -11,22 +11,21 @@ Future<Response> onRequest(RequestContext context, String id) async {
   }
 
   try {
-    // 1. Ambil Koneksi Database
     final db = context.read<PostgresClient>();
     
-    // 2. Validasi ID harus angka
     final userId = int.tryParse(id);
     if (userId == null) {
       return Response.json(statusCode: 400, body: {'message': 'ID User harus angka'});
     }
 
-    // 3. Query Gabungan (JOIN) Users dan Wallet
-    // Kita ambil Nama dari tabel 'users' dan Saldo dari tabel 'fiat_wallets'
+    // --- PERBAIKAN QUERY DISINI ---
+    // 1. Ganti 'u.full_name' jadi 'u.username'
+    // 2. JOIN dengan fiat_wallets (sekarang tabelnya sudah ada!)
     final result = await db.connection.execute(
       Sql.named('''
-        SELECT u.full_name, w.balance 
+        SELECT u.username, w.balance 
         FROM users u
-        JOIN fiat_wallets w ON u.id = w.user_id
+        LEFT JOIN fiat_wallets w ON u.id = w.user_id
         WHERE u.id = @uid
       '''),
       parameters: {'uid': userId},
@@ -38,23 +37,24 @@ Future<Response> onRequest(RequestContext context, String id) async {
 
     final row = result.first;
     
-    // Konversi saldo aman
+    // Konversi saldo aman (Handle jika null)
     final rawBalance = row[1];
     final double balance = (rawBalance is num) 
         ? rawBalance.toDouble() 
-        : double.tryParse(rawBalance.toString()) ?? 0.0;
+        : double.tryParse(rawBalance?.toString() ?? '0') ?? 0.0;
 
-    // 4. Kirim Balasan ke Frontend
+    // --- RETURN DATA ---
     return Response.json(body: {
       'status': 'SUCCESS',
       'data': {
         'id': userId,
-        'name': row[0], // full_name
-        'balance': balance, // Saldo Terbaru
+        'name': row[0], // Ini mengambil kolom 'username'
+        'balance': balance,
       }
     });
 
   } catch (e) {
+    print("🔥 Error User Detail: $e"); 
     return Response.json(
       statusCode: 500, 
       body: {'message': 'Server Error: $e'}
