@@ -86,8 +86,8 @@ class AdminService {
       return {
         'status': 'PARTIAL_ERROR',
         'error_msg': e.toString(),
-        'total_users': 0, 
-        'total_transactions': 0, 
+        'total_users': 0,        // <--- INI PENYEBABNYA
+        'total_transactions': 0, // Backend sengaja kirim 0 kalau Error
         'transaction_volume': 0
       };
     }

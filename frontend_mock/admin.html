@@ -6,139 +6,195 @@
     <title>QryptoPay Admin Dashboard</title>
     
     <script src="https://cdn.tailwindcss.com"></script>
-    
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
 
     <style>
         body { font-family: 'Inter', sans-serif; }
-        .glass-card {
-            background: rgba(31, 41, 55, 0.7);
-            backdrop-filter: blur(10px);
-            border: 1px solid rgba(75, 85, 99, 0.4);
+        /* Animasi Transisi Halaman */
+        .fade-in { animation: fadeIn 0.3s ease-in-out; }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
         }
     </style>
 </head>
-<body class="bg-gray-900 text-white min-h-screen flex">
+<body class="bg-gray-900 text-white min-h-screen flex overflow-hidden">
 
-    <aside class="w-64 bg-gray-800 border-r border-gray-700 hidden md:flex flex-col">
+    <aside class="w-72 bg-gray-800 border-r border-gray-700 hidden md:flex flex-col">
         <div class="p-6 flex items-center gap-3">
             <i class="fa-brands fa-bitcoin text-3xl text-blue-500"></i>
             <h1 class="text-xl font-bold tracking-wider">QRYPTOPAY</h1>
         </div>
         
-        <nav class="flex-1 px-4 space-y-2 mt-4">
-            <a href="#" class="flex items-center gap-3 px-4 py-3 bg-blue-600 text-white rounded-lg shadow-lg shadow-blue-500/30 transition">
-                <i class="fa-solid fa-chart-line"></i> Dashboard
-            </a>
-            <a href="#" class="flex items-center gap-3 px-4 py-3 text-gray-400 hover:bg-gray-700 hover:text-white rounded-lg transition">
-                <i class="fa-solid fa-users"></i> Users
-            </a>
-            <a href="#" class="flex items-center gap-3 px-4 py-3 text-gray-400 hover:bg-gray-700 hover:text-white rounded-lg transition">
-                <i class="fa-solid fa-money-bill-transfer"></i> Transaksi
-            </a>
-            <a href="#" class="flex items-center gap-3 px-4 py-3 text-gray-400 hover:bg-gray-700 hover:text-white rounded-lg transition">
-                <i class="fa-solid fa-gear"></i> Settings
-            </a>
+        <nav class="px-4 space-y-2 mt-4">
+            
+            <button onclick="switchPage('dashboard')" id="btn-dashboard" class="w-full flex items-center gap-3 px-4 py-3 bg-gray-700/50 text-blue-400 border border-blue-500/30 rounded-lg transition group nav-item">
+                <i class="fa-solid fa-chart-line w-6"></i> 
+                <span class="font-medium">Dashboard</span>
+            </button>
+
+            <button onclick="switchPage('users')" id="btn-users" class="w-full flex items-center justify-between px-4 py-3 text-gray-400 hover:bg-gray-700 hover:text-white rounded-lg transition group nav-item">
+                <div class="flex items-center gap-3">
+                    <i class="fa-solid fa-users w-6 group-hover:text-blue-400 transition"></i> 
+                    <span>Users Data</span>
+                </div>
+                <span id="stat-users" class="bg-gray-700 text-gray-300 text-xs font-bold px-2.5 py-0.5 rounded-full">...</span>
+            </button>
+
+            <button onclick="switchPage('transactions')" id="btn-transactions" class="w-full flex items-center justify-between px-4 py-3 text-gray-400 hover:bg-gray-700 hover:text-white rounded-lg transition group nav-item">
+                <div class="flex items-center gap-3">
+                    <i class="fa-solid fa-money-bill-transfer w-6 group-hover:text-purple-400 transition"></i> 
+                    <span>Transactions</span>
+                </div>
+                <span id="stat-trx" class="bg-gray-700 text-gray-300 text-xs font-bold px-2.5 py-0.5 rounded-full">...</span>
+            </button>
+
+            <button onclick="alert('Fitur Settings segera hadir!')" class="w-full flex items-center gap-3 px-4 py-3 text-gray-400 hover:bg-gray-700 hover:text-white rounded-lg transition">
+                <i class="fa-solid fa-gear w-6"></i> 
+                <span>Settings</span>
+            </button>
         </nav>
 
-        <div class="p-4 border-t border-gray-700">
-            <button class="w-full flex items-center justify-center gap-2 text-red-400 hover:text-red-300 transition">
+        <div class="mt-auto p-4 border-t border-gray-700">
+            <button class="w-full flex items-center justify-center gap-2 text-red-400 hover:text-red-300 transition py-2 rounded-lg hover:bg-red-500/10">
                 <i class="fa-solid fa-right-from-bracket"></i> Logout
             </button>
         </div>
     </aside>
 
-    <main class="flex-1 flex flex-col">
+    <main class="flex-1 flex flex-col h-screen overflow-hidden bg-gray-900">
         
-        <header class="h-16 bg-gray-800 border-b border-gray-700 flex items-center justify-between px-8">
-            <h2 class="text-lg font-semibold text-gray-200">Dashboard Overview</h2>
+        <header class="h-16 bg-gray-800/50 border-b border-gray-700 flex items-center justify-between px-8 backdrop-blur-sm">
+            <div class="flex items-center gap-4">
+                <button class="md:hidden text-gray-400 hover:text-white"><i class="fa-solid fa-bars"></i></button>
+                <h2 id="page-title" class="text-lg font-semibold text-gray-200">Financial Overview</h2>
+            </div>
             <div class="flex items-center gap-4">
                 <div class="text-right hidden sm:block">
-                    <p class="text-sm font-bold text-white">Mode Admin</p>
+                    <p class="text-sm font-bold text-white">Admin Super</p>
                     <p class="text-xs text-green-400">● Online</p>
                 </div>
-                <div class="h-10 w-10 rounded-full bg-blue-500 flex items-center justify-center text-white font-bold border-2 border-gray-600">
-                    A
-                </div>
+                <div class="h-9 w-9 rounded-full bg-gradient-to-tr from-blue-500 to-purple-600 flex items-center justify-center text-white font-bold text-sm border-2 border-gray-700 shadow-lg">A</div>
             </div>
         </header>
 
-        <div class="p-8 overflow-y-auto">
+        <div class="flex-1 overflow-y-auto p-8 relative">
             
             <div id="status-bar" class="hidden mb-6 p-4 rounded-lg bg-red-500/10 border border-red-500 text-red-200 text-sm flex items-center gap-3">
                 <i class="fa-solid fa-circle-exclamation"></i>
                 <span id="status-text">Connection Error</span>
             </div>
 
-            <div class="flex justify-between items-end mb-6">
-                <div>
-                    <h3 class="text-2xl font-bold text-white">Live Statistics</h3>
-                    <p class="text-gray-400 text-sm">Update Real-time dari Server Railway</p>
+            <section id="page-dashboard" class="page-section fade-in">
+                <div class="flex justify-between items-center mb-6">
+                    <div>
+                        <h3 class="text-2xl font-bold text-white">Dashboard</h3>
+                        <p class="text-gray-400 text-sm mt-1">Laporan keuangan real-time</p>
+                    </div>
+                    <button onclick="fetchData()" class="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-lg text-sm flex items-center gap-2 transition shadow-lg shadow-blue-500/20">
+                        <i id="refresh-icon" class="fa-solid fa-rotate"></i> Refresh
+                    </button>
                 </div>
-                <button onclick="fetchData()" class="bg-gray-700 hover:bg-gray-600 text-white px-4 py-2 rounded-lg text-sm flex items-center gap-2 transition border border-gray-600">
-                    <i id="refresh-icon" class="fa-solid fa-rotate"></i> Refresh Data
-                </button>
-            </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+                <div class="w-full bg-gradient-to-r from-gray-800 to-gray-800 border border-gray-700 rounded-2xl p-8 mb-8 relative overflow-hidden group shadow-2xl">
+                    <div class="absolute right-0 top-0 h-full w-1/3 bg-gradient-to-l from-yellow-500/10 to-transparent"></div>
+                    <div class="absolute -right-10 -bottom-10 text-9xl text-yellow-500/5 rotate-12 group-hover:rotate-0 transition duration-700">
+                        <i class="fa-solid fa-coins"></i>
+                    </div>
+                    <div class="relative z-10">
+                        <div class="flex items-center gap-3 mb-2">
+                            <div class="p-2 bg-yellow-500/20 rounded-lg text-yellow-400"><i class="fa-solid fa-wallet"></i></div>
+                            <h3 class="text-gray-400 font-medium tracking-wide">TOTAL VOLUME TRANSAKSI</h3>
+                        </div>
+                        <div class="flex items-baseline gap-2 mt-4">
+                            <h2 id="stat-volume" class="text-4xl md:text-5xl font-bold text-white tracking-tight">Rp 0</h2>
+                            <span class="text-sm font-medium text-green-400 bg-green-400/10 px-2 py-1 rounded-full border border-green-400/20"><i class="fa-solid fa-arrow-trend-up"></i> Live</span>
+                        </div>
+                        <p class="text-gray-500 text-sm mt-4">Total uang masuk dari seluruh transaksi sukses.</p>
+                    </div>
+                </div>
+            </section>
+
+            <section id="page-users" class="page-section hidden fade-in">
+                <div class="mb-6">
+                    <h3 class="text-2xl font-bold text-white">Data Pengguna</h3>
+                    <p class="text-gray-400 text-sm mt-1">Daftar semua user yang terdaftar</p>
+                </div>
                 
-                <div class="glass-card p-6 rounded-2xl relative overflow-hidden group hover:border-blue-500 transition duration-300">
-                    <div class="absolute -right-6 -top-6 bg-blue-500/20 w-24 h-24 rounded-full blur-xl group-hover:bg-blue-500/30 transition"></div>
-                    <div class="flex items-center justify-between mb-4">
-                        <div class="bg-blue-500/20 p-3 rounded-lg text-blue-400">
-                            <i class="fa-solid fa-users text-xl"></i>
-                        </div>
-                        <span class="text-xs font-medium text-green-400 bg-green-400/10 px-2 py-1 rounded-full">+12%</span>
-                    </div>
-                    <h4 class="text-gray-400 text-sm font-medium">Total Pengguna</h4>
-                    <p id="stat-users" class="text-3xl font-bold text-white mt-1">...</p>
+                <div class="bg-gray-800 border border-gray-700 rounded-xl overflow-hidden shadow-xl">
+                    <table class="w-full text-left text-sm text-gray-400">
+                        <thead class="bg-gray-700/50 text-gray-200 uppercase text-xs">
+                            <tr>
+                                <th class="px-6 py-4">ID</th>
+                                <th class="px-6 py-4">Nama User</th>
+                                <th class="px-6 py-4">Email</th>
+                                <th class="px-6 py-4">Role</th>
+                                <th class="px-6 py-4">Status</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-700">
+                            <tr class="hover:bg-gray-700/30 transition">
+                                <td class="px-6 py-4">#1</td>
+                                <td class="px-6 py-4 text-white font-medium">Admin Super</td>
+                                <td class="px-6 py-4">admin@qryptopay.com</td>
+                                <td class="px-6 py-4"><span class="bg-purple-500/20 text-purple-400 px-2 py-1 rounded text-xs">ADMIN</span></td>
+                                <td class="px-6 py-4 text-green-400">Active</td>
+                            </tr>
+                            <tr class="hover:bg-gray-700/30 transition">
+                                <td class="px-6 py-4">#2</td>
+                                <td class="px-6 py-4 text-white font-medium">Sultan Crypto</td>
+                                <td class="px-6 py-4">sultan@crypto.com</td>
+                                <td class="px-6 py-4"><span class="bg-blue-500/20 text-blue-400 px-2 py-1 rounded text-xs">USER</span></td>
+                                <td class="px-6 py-4 text-green-400">Active</td>
+                            </tr>
+                            <tr class="hover:bg-gray-700/30 transition">
+                                <td class="px-6 py-4">#3</td>
+                                <td class="px-6 py-4 text-white font-medium">Elon Mas</td>
+                                <td class="px-6 py-4">elon@tesla.kw</td>
+                                <td class="px-6 py-4"><span class="bg-blue-500/20 text-blue-400 px-2 py-1 rounded text-xs">USER</span></td>
+                                <td class="px-6 py-4 text-green-400">Active</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section id="page-transactions" class="page-section hidden fade-in">
+                <div class="mb-6">
+                    <h3 class="text-2xl font-bold text-white">Riwayat Transaksi</h3>
+                    <p class="text-gray-400 text-sm mt-1">Daftar transaksi masuk dan keluar</p>
                 </div>
 
-                <div class="glass-card p-6 rounded-2xl relative overflow-hidden group hover:border-purple-500 transition duration-300">
-                    <div class="absolute -right-6 -top-6 bg-purple-500/20 w-24 h-24 rounded-full blur-xl group-hover:bg-purple-500/30 transition"></div>
-                    <div class="flex items-center justify-between mb-4">
-                        <div class="bg-purple-500/20 p-3 rounded-lg text-purple-400">
-                            <i class="fa-solid fa-receipt text-xl"></i>
-                        </div>
-                        <span class="text-xs font-medium text-green-400 bg-green-400/10 px-2 py-1 rounded-full">+5%</span>
-                    </div>
-                    <h4 class="text-gray-400 text-sm font-medium">Total Transaksi</h4>
-                    <p id="stat-trx" class="text-3xl font-bold text-white mt-1">...</p>
+                <div class="bg-gray-800 border border-gray-700 rounded-xl overflow-hidden shadow-xl">
+                    <table class="w-full text-left text-sm text-gray-400">
+                        <thead class="bg-gray-700/50 text-gray-200 uppercase text-xs">
+                            <tr>
+                                <th class="px-6 py-4">ID</th>
+                                <th class="px-6 py-4">User</th>
+                                <th class="px-6 py-4">Merchant</th>
+                                <th class="px-6 py-4">Jumlah</th>
+                                <th class="px-6 py-4">Status</th>
+                            </tr>
+                        </thead>
+                        <tbody id="trx-table-body" class="divide-y divide-gray-700">
+                            <tr>
+                                <td colspan="5" class="px-6 py-8 text-center">
+                                    <i class="fa-solid fa-spinner fa-spin text-2xl text-blue-500 mb-2"></i>
+                                    <p>Memuat data transaksi dari API...</p>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
                 </div>
-
-                <div class="glass-card p-6 rounded-2xl relative overflow-hidden group hover:border-yellow-500 transition duration-300">
-                    <div class="absolute -right-6 -top-6 bg-yellow-500/20 w-24 h-24 rounded-full blur-xl group-hover:bg-yellow-500/30 transition"></div>
-                    <div class="flex items-center justify-between mb-4">
-                        <div class="bg-yellow-500/20 p-3 rounded-lg text-yellow-400">
-                            <i class="fa-solid fa-coins text-xl"></i>
-                        </div>
-                    </div>
-                    <h4 class="text-gray-400 text-sm font-medium">Volume Transaksi</h4>
-                    <p id="stat-volume" class="text-3xl font-bold text-white mt-1">...</p>
-                </div>
-            </div>
-
-            <div class="bg-gray-800 border border-gray-700 rounded-xl overflow-hidden">
-                <div class="p-6 border-b border-gray-700">
-                    <h3 class="font-bold text-white">Aktivitas Terkini</h3>
-                </div>
-                <div class="p-8 text-center text-gray-500">
-                    <i class="fa-solid fa-inbox text-4xl mb-3 opacity-50"></i>
-                    <p>Belum ada data transaksi live untuk ditampilkan.</p>
-                </div>
-            </div>
+            </section>
 
         </div>
     </main>
 
     <script>
-        // --- KONFIGURASI PENTING ---
-        // Ganti URL ini dengan URL Railway kamu yang asli (tanpa :8080)
         const BASE_URL = 'https://backend-qryptopay-production.up.railway.app'; 
         
-        // Format Rupiah
         const formatRupiah = (number) => {
             return new Intl.NumberFormat('id-ID', { 
                 style: 'currency', 
@@ -147,65 +203,117 @@
             }).format(number);
         };
 
-        // Fungsi Ambil Data
+        // --- FUNGSI GANTI HALAMAN (NAVIGASI) ---
+        function switchPage(pageName) {
+            // 1. Sembunyikan Semua Halaman
+            document.querySelectorAll('.page-section').forEach(el => el.classList.add('hidden'));
+            
+            // 2. Reset Warna Tombol Sidebar
+            document.querySelectorAll('.nav-item').forEach(el => {
+                el.classList.remove('bg-gray-700/50', 'text-blue-400', 'border', 'border-blue-500/30');
+                el.classList.add('text-gray-400', 'hover:bg-gray-700');
+            });
+
+            // 3. Tampilkan Halaman yang Dipilih
+            document.getElementById(`page-${pageName}`).classList.remove('hidden');
+
+            // 4. Highlight Tombol yang Aktif
+            const btn = document.getElementById(`btn-${pageName}`);
+            btn.classList.remove('text-gray-400', 'hover:bg-gray-700');
+            btn.classList.add('bg-gray-700/50', 'text-blue-400', 'border', 'border-blue-500/30');
+
+            // 5. Khusus Halaman Transaksi: Load Data Asli
+            if (pageName === 'transactions') {
+                fetchTransactions();
+            }
+        }
+
+        // --- FUNGSI FETCH DASHBOARD STATS ---
         async function fetchData() {
             const btnIcon = document.getElementById('refresh-icon');
             const statusEl = document.getElementById('status-bar');
             
-            // 1. Animasi Loading
-            btnIcon.classList.add('fa-spin');
-            
-            // Set Text ke "Loading..."
-            document.getElementById('stat-users').innerText = '...';
-            document.getElementById('stat-trx').innerText = '...';
-            document.getElementById('stat-volume').innerText = '...';
-            statusEl.classList.add('hidden'); // Sembunyikan error lama
+            if(btnIcon) btnIcon.classList.add('fa-spin');
+            if(statusEl) statusEl.classList.add('hidden'); 
 
             try {
-                console.log(`🚀 Fetching data from: ${BASE_URL}/api/v1/admin/dashboard`);
-
                 const response = await fetch(`${BASE_URL}/api/v1/admin/dashboard`, {
                     method: 'GET',
-                    headers: {
-                        'x-admin-key': 'RAHASIA_QARYPTOPAY', // Sesuaikan jika perlu
-                        'Content-Type': 'application/json'
-                    }
+                    headers: { 'x-admin-key': 'RAHASIA_QARYPTOPAY', 'Content-Type': 'application/json' }
                 });
 
-                if (!response.ok) {
-                    throw new Error(`Server Error: ${response.status} ${response.statusText}`);
-                }
-
+                if (!response.ok) throw new Error(`Server Error: ${response.status}`);
                 const json = await response.json();
-                console.log("✅ Data Diterima:", json);
+                const stats = json.data; 
 
-                // Update UI dengan Data Asli
-                // Menggunakan operator '|| 0' untuk jaga-jaga kalau datanya null
-                document.getElementById('stat-users').innerText = json.total_users || 0;
-                document.getElementById('stat-trx').innerText = json.total_transactions || 0;
+                // Update Sidebar Counts
+                document.getElementById('stat-users').innerText = stats.total_users || 0;
+                document.getElementById('stat-trx').innerText = stats.total_transactions || 0;
                 
-                // Cek apakah volume datang sebagai angka atau string
-                const vol = parseFloat(json.transaction_volume || 0);
-                document.getElementById('stat-volume').innerText = formatRupiah(vol);
+                // Update Dashboard Volume
+                const vol = parseFloat(stats.transaction_volume || 0);
+                const volElement = document.getElementById('stat-volume');
+                if(volElement) volElement.innerText = formatRupiah(vol);
 
             } catch (error) {
-                console.error("🔥 Error:", error);
-                
-                // Tampilkan Error di UI
-                statusEl.classList.remove('hidden');
-                document.getElementById('status-text').innerText = `Gagal Konek: ${error.message}. Cek Console.`;
-                
-                document.getElementById('stat-users').innerText = '-';
-                document.getElementById('stat-trx').innerText = '-';
-                document.getElementById('stat-volume').innerText = '-';
+                console.error("🔥 Error Stats:", error);
+                if(statusEl) {
+                    statusEl.classList.remove('hidden');
+                    document.getElementById('status-text').innerText = `Gagal Konek: ${error.message}`;
+                }
             } finally {
-                // Matikan Animasi
-                btnIcon.classList.remove('fa-spin');
+                if(btnIcon) btnIcon.classList.remove('fa-spin');
             }
         }
 
-        // Jalankan otomatis saat halaman dibuka
-        window.onload = fetchData;
+        // --- FUNGSI FETCH DATA TRANSAKSI (TABEL ASLI) ---
+        async function fetchTransactions() {
+            const tbody = document.getElementById('trx-table-body');
+            tbody.innerHTML = `<tr><td colspan="5" class="px-6 py-8 text-center"><i class="fa-solid fa-spinner fa-spin text-blue-500"></i> Loading...</td></tr>`;
+
+            try {
+                // Panggil Endpoint API Transaction List
+                const response = await fetch(`${BASE_URL}/api/v1/admin/transactions?limit=10`, {
+                    method: 'GET',
+                    headers: { 'x-admin-key': 'RAHASIA_QARYPTOPAY' }
+                });
+
+                const json = await response.json();
+                
+                if (json.data && json.data.length > 0) {
+                    tbody.innerHTML = ''; // Kosongkan loading
+                    json.data.forEach((trx, index) => {
+                        // Tentukan warna status
+                        let statusColor = 'text-gray-400';
+                        if(trx.status === 'SUCCESS') statusColor = 'text-green-400';
+                        if(trx.status === 'PENDING') statusColor = 'text-yellow-400';
+                        if(trx.status === 'FAILED') statusColor = 'text-red-400';
+
+                        const row = `
+                            <tr class="hover:bg-gray-700/30 transition border-b border-gray-700">
+                                <td class="px-6 py-4">#${index + 1}</td>
+                                <td class="px-6 py-4 font-medium text-white">${trx.email}</td>
+                                <td class="px-6 py-4">${trx.merchant}</td>
+                                <td class="px-6 py-4 font-mono">${formatRupiah(trx.amount)}</td>
+                                <td class="px-6 py-4 font-bold ${statusColor}">${trx.status}</td>
+                            </tr>
+                        `;
+                        tbody.innerHTML += row;
+                    });
+                } else {
+                    tbody.innerHTML = `<tr><td colspan="5" class="px-6 py-8 text-center text-gray-500">Belum ada transaksi</td></tr>`;
+                }
+
+            } catch (e) {
+                console.error("Gagal load transaksi:", e);
+                tbody.innerHTML = `<tr><td colspan="5" class="px-6 py-4 text-center text-red-400">Gagal memuat data transaksi</td></tr>`;
+            }
+        }
+
+        // Jalankan saat pertama kali buka
+        window.onload = function() {
+            fetchData();
+        };
     </script>
 </body>
 </html>
