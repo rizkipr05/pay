@@ -45,4 +45,4 @@ ENV PORT=8080
 EXPOSE 8080
 
 # 10. Jalankan Server
-CMD ["dart", "bin/server.dart"]
+CMD ["dart", "bin/server.dart", "--hostname=0.0.0.0"]
