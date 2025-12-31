@@ -1,4 +1,3 @@
-// lib/services/transaction_service.dart
 import 'package:postgres/postgres.dart';
 import '../database/postgres_client.dart';
 
@@ -7,9 +6,9 @@ class TransactionService {
 
   TransactionService(this._db);
 
-  // ==========================================================
-  // 1. FUNGSI PEMBAYARAN (QRIS / BAYAR MERCHANT)
-  // ==========================================================
+  // ====================================================================
+  // 1. FUNGSI PAY (PEMBAYARAN MERCHANT)
+  // ====================================================================
   Future<Map<String, dynamic>> pay({
     required int userId,
     required double amount,
@@ -36,7 +35,7 @@ class TransactionService {
         );
       }
 
-      // B. CEK SALDO USER (Untuk Bayar)
+      // B. CEK SALDO USER
       final Result walletRes = await session.execute(
         Sql.named('SELECT id, balance FROM fiat_wallets WHERE user_id = @uid FOR UPDATE'),
         parameters: {'uid': userId},
@@ -63,17 +62,18 @@ class TransactionService {
         parameters: {'amt': amount, 'wid': walletId},
       );
 
-      // E. CATAT TRANSAKSI (Tabel payments)
+      // E. CATAT TRANSAKSI
       await session.execute(
         Sql.named('''
-          INSERT INTO payments (user_id, merchant_id, amount, status, description, created_at)
-          VALUES (@uid, @mid, @amt, 'SUCCESS', @desc, NOW())
+          INSERT INTO payments (user_id, merchant_id, amount, status, description, created_at, note)
+          VALUES (@uid, @mid, @amt, 'SUCCESS', @desc, NOW(), @nt)
         '''),
         parameters: {
           'uid': userId,
           'mid': merchantId,
           'amt': amount,
-          'desc': note ?? 'QR Payment',
+          'desc': 'QR Payment',
+          'nt': note ?? '-',
         },
       );
 
@@ -83,12 +83,11 @@ class TransactionService {
         'remaining_balance': currentBalance - amount
       };
     });
-  } // <--- PENUTUP FUNGSI PAY (JANGAN DIHAPUS)
+  }
 
-
-  // ==========================================================
+  // ====================================================================
   // 2. FUNGSI WITHDRAW (TARIK TUNAI + SMART CONVERT)
-  // ==========================================================
+  // ====================================================================
   Future<Map<String, dynamic>> withdraw({
     required int userId,
     required double amount,
@@ -110,7 +109,6 @@ class TransactionService {
       final double currentFiat = (fiatRes.first[1] as num).toDouble();
       
       String sourceInfo = "FIAT";
-      // (Variable fiatToDeduct tidak dipakai, bisa dihapus atau dipakai untuk logging)
 
       // B. LOGIKA INOVASI: Cek Jika Saldo Fiat Kurang
       if (currentFiat < amount) {
@@ -157,17 +155,18 @@ class TransactionService {
         parameters: {'amt': amount, 'fid': fiatId},
       );
 
-      // D. CATAT DI TABEL WITHDRAWALS
+      // D. CATAT DI TABEL WITHDRAWALS (Pastikan tabel withdrawals sudah dibuat di DB)
+      // Jika tabel withdrawals belum ada, jalankan SQL CREATE TABLE dulu.
+      // Untuk sementara kita simpan juga di payments agar muncul di history
       await session.execute(
         Sql.named('''
-          INSERT INTO withdrawals (user_id, bank_name, account_number, amount, status, source_type)
-          VALUES (@uid, @bank, @acc, @amt, 'SUCCESS', @src)
+          INSERT INTO payments (user_id, amount, status, description, created_at, note, source_type)
+          VALUES (@uid, @amt, 'SUCCESS', 'WITHDRAWAL', NOW(), @nt, @src)
         '''),
         parameters: {
           'uid': userId,
-          'bank': bankName,
-          'acc': accountNumber,
           'amt': amount,
+          'nt': 'Withdraw ke $bankName ($accountNumber)',
           'src': sourceInfo
         },
       );
@@ -179,5 +178,49 @@ class TransactionService {
         'amount': amount
       };
     });
-  } // <--- PENUTUP FUNGSI WITHDRAW
-} // <--- PENUTUP CLASS (TERAKHIR)
+  }
+
+  // ====================================================================
+  // 3. FUNGSI GET HISTORY (UNTUK FRONTEND)
+  // ====================================================================
+  Future<List<Map<String, dynamic>>> getHistory(int userId) async {
+    // Kita JOIN tabel payments dengan merchants agar dapat nama tokonya
+    final result = await _db.connection.execute(
+      Sql.named('''
+        SELECT 
+          p.id, 
+          p.amount, 
+          p.status, 
+          p.created_at, 
+          p.note,
+          p.description,
+          COALESCE(m.name, 'Transfer/Withdraw') as title 
+        FROM payments p
+        LEFT JOIN merchants m ON p.merchant_id = m.id
+        WHERE p.user_id = @uid
+        ORDER BY p.created_at DESC
+      '''),
+      parameters: {'uid': userId},
+    );
+
+    // Ubah hasil database menjadi List yang rapi
+    return result.map((row) {
+      final rawAmount = row[1];
+      final double amount = (rawAmount is num) 
+          ? rawAmount.toDouble() 
+          : double.tryParse(rawAmount.toString()) ?? 0.0;
+
+      return {
+        'id': row[0],
+        'amount': amount,
+        'status': row[2],
+        'date': row[3].toString(),
+        'note': row[4] ?? '-',
+        'source': row[5] ?? 'FIAT', // Description kita pakai sebagai source info/tipe
+        'title': row[6],
+      };
+    }).toList();
+  }
+
+} 
+// PASTIKAN HANYA ADA SATU KURUNG KURAWAL TUTUP DI PALING BAWAH
