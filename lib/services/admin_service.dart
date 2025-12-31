@@ -1,5 +1,5 @@
 // lib/services/admin_service.dart
-import 'package:postgres/postgres.dart'; // <--- WAJIB ADA (Untuk Sql.named)
+import 'package:postgres/postgres.dart';
 import '../database/postgres_client.dart';
 
 class AdminService {
@@ -7,53 +7,89 @@ class AdminService {
 
   AdminService(this._db);
 
+  /// Helper untuk mengubah apapun (BigInt/String/Int) menjadi int aman
+  int _safeInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is BigInt) return value.toInt();
+    return int.tryParse(value.toString()) ?? 0;
+  }
+
+  /// Helper untuk mengubah apapun menjadi double
+  double _safeDouble(dynamic value) {
+    if (value == null) return 0.0;
+    if (value is double) return value;
+    if (value is int) return value.toDouble();
+    if (value is BigInt) return value.toDouble();
+    return double.tryParse(value.toString()) ?? 0.0;
+  }
+
   Future<Map<String, dynamic>> getDashboardStats() async {
+    print("📊 START: Mengambil Stats Dashboard...");
+    
+    // Default values (jika DB kosong/error)
+    int totalUsers = 0;
+    int totalTrx = 0;
+    double volume = 0;
+
     try {
-      print("📊 AdminService: Mengambil data dashboard...");
-
-      // 1. Hitung Total Users
-      // Kita pakai _db.connection (itu adalah Pool) lalu .execute
-      final resultUsers = await _db.connection.execute(
-        Sql.named('SELECT COUNT(*) FROM users'),
-      );
-      final totalUsers = resultUsers.first[0] as int;
-
-      // 2. Hitung Total Transaksi
-      // (Pastikan tabel transactions ada, kalau belum ada kita anggap 0)
-      int totalTrx = 0;
-      double volume = 0;
-      
+      // 1. Cek User
       try {
-        final resultTrx = await _db.connection.execute(
-          Sql.named('SELECT COUNT(*) FROM transactions'),
-        );
-        totalTrx = resultTrx.first[0] as int;
-
-        // 3. Hitung Volume (Total uang)
-        final resultVol = await _db.connection.execute(
-           Sql.named('SELECT COALESCE(SUM(amount), 0) FROM transactions'),
-        );
-        // Handle konversi tipe data numeric Postgres ke Dart
-        volume = double.tryParse(resultVol.first[0].toString()) ?? 0.0;
-        
+        final resUser = await _db.connection.execute(Sql.named('SELECT COUNT(*) FROM users'));
+        if (resUser.isNotEmpty) {
+           // Debug: Print tipe data asli biar tau kenapa crash
+           print("DEBUG USER DATA: ${resUser.first[0]} (Type: ${resUser.first[0].runtimeType})");
+           totalUsers = _safeInt(resUser.first[0]);
+        }
       } catch (e) {
-        // Kalau tabel transactions belum ada, biarkan 0 (jangan crash)
-        print("⚠️ Tabel transactions mungkin belum ada: $e");
+        print("⚠️ Gagal hitung users (Mungkin tabel belum ada): $e");
       }
 
-      print("✅ Data didapat: Users=$totalUsers, Trx=$totalTrx");
+      // 2. Cek Transaksi
+      try {
+        final resTrx = await _db.connection.execute(Sql.named('SELECT COUNT(*) FROM transactions'));
+        if (resTrx.isNotEmpty) {
+           totalTrx = _safeInt(resTrx.first[0]);
+        }
+      } catch (e) {
+         print("⚠️ Gagal hitung transaksi: $e");
+      }
+
+      // 3. Cek Volume
+      try {
+        final resVol = await _db.connection.execute(
+          Sql.named('SELECT COALESCE(SUM(amount), 0) FROM transactions')
+        );
+        if (resVol.isNotEmpty) {
+           volume = _safeDouble(resVol.first[0]);
+        }
+      } catch (e) {
+         print("⚠️ Gagal hitung volume: $e");
+      }
+
+      print("✅ DONE: Users=$totalUsers, Trx=$totalTrx, Vol=$volume");
 
       return {
+        'status': 'SUCCESS',
         'total_users': totalUsers,
         'total_transactions': totalTrx,
         'transaction_volume': volume,
-        'server_time': DateTime.now().toIso8601String(),
+        'last_updated': DateTime.now().toIso8601String(),
       };
 
-    } catch (e) {
-      print("🔥 Error di AdminService: $e");
-      // Lempar error ke dashboard.dart agar ditangkap try-catch di sana
-      throw Exception("Gagal query database: $e");
+    } catch (e, stack) {
+      // Tangkap Error Utama agar TIDAK 500 ke Frontend
+      print("🔥 FATAL ERROR di AdminService: $e");
+      print(stack);
+      
+      // Return data kosong daripada bikin frontend crash
+      return {
+        'status': 'PARTIAL_ERROR',
+        'error_msg': e.toString(),
+        'total_users': 0, 
+        'total_transactions': 0, 
+        'transaction_volume': 0
+      };
     }
   }
 }
