@@ -9,23 +9,27 @@ class TransactionService {
 
   // HARGA DUMMY (Nanti bisa diganti API Realtime)
   final Map<String, double> cryptoPrices = {
-    'BTC': 1500000000.0, // 1.5 Miliar
-    'ETH': 40000000.0,   // 40 Juta
-    'SOL': 500000.0,     // 500 Ribu
+    'BTC': 1500000000.0, 
+    'ETH': 40000000.0,   
+    'SOL': 500000.0,     
   };
 
+  // ====================================================================
+  // 1. FUNGSI PAY (SMART SPLIT PAYMENT)
+  // ====================================================================
   Future<Map<String, dynamic>> pay({
     required int userId,
     required double amount,
     required int merchantId,
     String? merchantName,
     String? note,
-    bool useSplitPayment = false, // <--- Parameter Baru
-    String? convertFromSymbol,    // <--- Parameter Baru (misal: 'SOL')
+    // Parameter Baru Sesuai Flow
+    bool isSplit = false, 
+    String? cryptoAsset,
   }) async {
     return await _db.connection.runTx<Map<String, dynamic>>((session) async {
       
-      // 1. CEK MERCHANT (Logic Upsert yang tadi)
+      // A. HANDLING MERCHANT (Upsert / Auto Create)
       final merchantCheck = await session.execute(
         Sql.named('SELECT id, name FROM merchants WHERE id = @mid'),
         parameters: {'mid': merchantId},
@@ -33,80 +37,103 @@ class TransactionService {
       final String actualMerchantName = merchantName ?? 'Merchant $merchantId';
 
       if (merchantCheck.isEmpty) {
+        // Toko Baru -> Insert
         await session.execute(
           Sql.named('INSERT INTO merchants (id, name, city) VALUES (@mid, @name, @city)'),
           parameters: {'mid': merchantId, 'name': actualMerchantName, 'city': 'Unknown'},
         );
+      } else {
+        // Toko Lama -> Update Nama jika berubah (Opsional)
+        final currentDbName = merchantCheck.first[1] as String;
+        if (merchantName != null && currentDbName != merchantName) {
+           await session.execute(
+            Sql.named('UPDATE merchants SET name = @name WHERE id = @mid'),
+            parameters: {'name': merchantName, 'mid': merchantId},
+          );
+        }
       }
 
-      // 2. CEK SALDO FIAT USER
+      // B. AMBIL SALDO FIAT USER
       final walletRes = await session.execute(
         Sql.named('SELECT id, balance FROM fiat_wallets WHERE user_id = @uid FOR UPDATE'),
         parameters: {'uid': userId},
       );
-
-      if (walletRes.isEmpty) throw Exception("Wallet Fiat tidak ditemukan!");
       
-      final fiatId = walletRes.first[0]; 
-      final double currentFiat = (walletRes.first[1] as num).toDouble();
-      
-      String sourceInfo = "FIAT"; // Default source info
+      if (walletRes.isEmpty) throw Exception("Wallet Fiat tidak ditemukan");
 
-      // 3. LOGIKA PEMBAYARAN
-      if (currentFiat >= amount) {
-        // A. SALDO CUKUP (Normal)
+      final fiatId = walletRes.first[0];
+      // Parsing Aman (Fix Error String vs Num)
+      final rawFiat = walletRes.first[1];
+      final double currentFiat = (rawFiat is num) ? rawFiat.toDouble() : double.tryParse(rawFiat.toString()) ?? 0.0;
+
+      String sourceDetail = "FIAT";
+
+      // C. LOGIKA PEMBAYARAN (FLOW 1 vs FLOW 2)
+      if (!isSplit) {
+        // --- FLOW 1: NORMAL (FIAT ONLY) ---
+        if (currentFiat < amount) {
+          throw Exception("Saldo Fiat Kurang. Silakan gunakan opsi Split Payment.");
+        }
+        // Potong Fiat Saja
         await session.execute(
-          Sql.named('UPDATE fiat_wallets SET balance = balance - @amt WHERE id = @wid'),
-          parameters: {'amt': amount, 'wid': fiatId},
+          Sql.named('UPDATE fiat_wallets SET balance = balance - @amt WHERE id = @fid'),
+          parameters: {'amt': amount, 'fid': fiatId},
         );
       } else {
-        // B. SALDO KURANG (Split Payment)
-        if (!useSplitPayment || convertFromSymbol == null) {
-          throw Exception("Saldo Fiat Kurang (Sisa: ${currentFiat.toInt()}). Silakan pilih opsi Crypto.");
-        }
-
-        double shortage = amount - currentFiat; // Berapa kekurangannya? (misal 50k)
-        print("⚠️ Split Payment: Fiat habis, kurang Rp $shortage. Ambil dari $convertFromSymbol");
-
-        // Cek Harga Koin
-        double? price = cryptoPrices[convertFromSymbol];
-        if (price == null) throw Exception("Koin $convertFromSymbol tidak didukung.");
-
-        // Hitung butuh berapa Koin
-        double cryptoNeeded = shortage / price;
-
-        // Cek Saldo Crypto User
-        final cryptoRes = await session.execute(
-          Sql.named("SELECT id, balance FROM crypto_wallets WHERE user_id = @uid AND symbol = @sym FOR UPDATE"),
-          parameters: {'uid': userId, 'sym': convertFromSymbol},
-        );
-
-        if (cryptoRes.isEmpty) throw Exception("Kamu tidak punya wallet $convertFromSymbol");
+        // --- FLOW 2: SPLIT PAYMENT (FIAT + CRYPTO) ---
+        if (cryptoAsset == null) throw Exception("Aset Crypto belum dipilih untuk split payment.");
         
-        final cryptoId = cryptoRes.first[0];
-        final double currentCrypto = (cryptoRes.first[1] as num).toDouble();
-
-        if (currentCrypto < cryptoNeeded) {
-          throw Exception("Saldo $convertFromSymbol juga tidak cukup!");
+        // 1. Hitung kekurangan
+        double fiatToDeduct = currentFiat; // Habiskan semua fiat yg ada
+        double shortage = amount - currentFiat; // Sisa tagihan
+        
+        if (shortage <= 0) {
+          // Jaga-jaga kalau ternyata saldonya cukup tapi user pilih split, pakai fiat aja
+          fiatToDeduct = amount;
+          shortage = 0;
         }
 
-        // EKSEKUSI POTONGAN:
-        // 1. Habiskan Fiat (Set jadi 0)
+        // 2. Potong Fiat sampai 0 (atau sesuai tagihan)
         await session.execute(
-          Sql.named('UPDATE fiat_wallets SET balance = 0 WHERE id = @fid'),
-          parameters: {'fid': fiatId},
+          Sql.named('UPDATE fiat_wallets SET balance = balance - @amt WHERE id = @fid'),
+          parameters: {'amt': fiatToDeduct, 'fid': fiatId},
         );
 
-        // 2. Potong Crypto Sesuai Kekurangan
-        await session.execute(
-          Sql.named('UPDATE crypto_wallets SET balance = balance - @amt WHERE id = @cid'),
-          parameters: {'amt': cryptoNeeded, 'cid': cryptoId},
-        );
+        // 3. Jika masih kurang, ambil dari Crypto
+        if (shortage > 0) {
+          // Hitung Konversi Crypto
+          double? price = cryptoPrices[cryptoAsset];
+          if (price == null) throw Exception("Harga $cryptoAsset tidak ditemukan.");
+          
+          double cryptoNeeded = shortage / price;
 
-        sourceInfo = "SPLIT (FIAT + ${cryptoNeeded.toStringAsFixed(6)} $convertFromSymbol)";
+          // Cek Saldo Crypto
+          final cryptoRes = await session.execute(
+            Sql.named("SELECT id, balance FROM crypto_wallets WHERE user_id = @uid AND symbol = @sym FOR UPDATE"),
+            parameters: {'uid': userId, 'sym': cryptoAsset},
+          );
+          
+          if (cryptoRes.isEmpty) throw Exception("Wallet $cryptoAsset tidak ditemukan.");
+
+          final cryptoId = cryptoRes.first[0];
+          final rawCrypto = cryptoRes.first[1];
+          final double currentCrypto = (rawCrypto is num) ? rawCrypto.toDouble() : double.tryParse(rawCrypto.toString()) ?? 0.0;
+
+          if (currentCrypto < cryptoNeeded) {
+             throw Exception("Saldo $cryptoAsset tidak cukup! (Butuh: ${cryptoNeeded.toStringAsFixed(6)}, Punya: $currentCrypto)");
+          }
+
+          // Potong Crypto
+          await session.execute(
+            Sql.named('UPDATE crypto_wallets SET balance = balance - @amt WHERE id = @cid'),
+            parameters: {'amt': cryptoNeeded, 'cid': cryptoId},
+          );
+          
+          sourceDetail = "SPLIT (FIAT + ${cryptoNeeded.toStringAsFixed(6)} $cryptoAsset)";
+        }
       }
 
-      // 4. CATAT HISTORY
+      // D. CATAT HISTORY (Payments Table)
       await session.execute(
         Sql.named('''
           INSERT INTO payments (user_id, merchant_id, amount, status, description, created_at, note, source_type)
@@ -118,19 +145,134 @@ class TransactionService {
           'amt': amount,
           'desc': 'Payment to $actualMerchantName',
           'nt': note ?? '-',
-          'src': sourceInfo // <-- Info penting masuk sini
+          'src': sourceDetail
         },
       );
 
       return {
         'status': 'SUCCESS',
         'message': 'Pembayaran Berhasil',
+        'detail': sourceDetail,
+        'remaining_balance': 0.0 // Karena logic split biasanya bikin saldo fiat jadi 0
+      };
+    });
+  }
+
+  // ====================================================================
+  // 2. FUNGSI WITHDRAW (LENGKAP)
+  // ====================================================================
+  Future<Map<String, dynamic>> withdraw({
+    required int userId,
+    required double amount,
+    required String bankName,
+    required String accountNumber,
+  }) async {
+    const double SOL_PRICE = 500000.0; // Dummy
+
+    return await _db.connection.runTx<Map<String, dynamic>>((session) async {
+      final fiatRes = await session.execute(
+        Sql.named('SELECT id, balance FROM fiat_wallets WHERE user_id = @uid FOR UPDATE'),
+        parameters: {'uid': userId},
+      );
+
+      if (fiatRes.isEmpty) throw Exception("Wallet Fiat tidak ditemukan!");
+
+      final fiatId = fiatRes.first[0];
+      final double currentFiat = (fiatRes.first[1] as num).toDouble();
+      String sourceInfo = "FIAT";
+
+      // Logic Auto Convert (Mirip Split Payment tapi otomatis SOL)
+      if (currentFiat < amount) {
+        double shortage = amount - currentFiat;
+        final cryptoRes = await session.execute(
+          Sql.named("SELECT id, balance FROM crypto_wallets WHERE user_id = @uid AND symbol = 'SOL' FOR UPDATE"),
+          parameters: {'uid': userId},
+        );
+
+        if (cryptoRes.isEmpty) throw Exception("Saldo Rupiah kurang & Tidak punya SOL!");
+        final cryptoId = cryptoRes.first[0];
+        final double currentSol = (cryptoRes.first[1] as num).toDouble();
+        double solNeeded = shortage / SOL_PRICE;
+        
+        if (currentSol < solNeeded) throw Exception("Saldo Total tidak cukup!");
+
+        await session.execute(
+          Sql.named('UPDATE crypto_wallets SET balance = balance - @sol WHERE id = @cid'),
+          parameters: {'sol': solNeeded, 'cid': cryptoId},
+        );
+        await session.execute(
+          Sql.named('UPDATE fiat_wallets SET balance = balance + @idr WHERE id = @fid'),
+          parameters: {'idr': shortage, 'fid': fiatId},
+        );
+        sourceInfo = "HYBRID (FIAT + ${solNeeded.toStringAsFixed(4)} SOL)";
+      }
+
+      await session.execute(
+        Sql.named('UPDATE fiat_wallets SET balance = balance - @amt WHERE id = @fid'),
+        parameters: {'amt': amount, 'fid': fiatId},
+      );
+
+      await session.execute(
+        Sql.named('''
+          INSERT INTO payments (user_id, amount, status, description, created_at, note, source_type)
+          VALUES (@uid, @amt, 'SUCCESS', 'WITHDRAWAL', NOW(), @nt, @src)
+        '''),
+        parameters: {
+          'uid': userId,
+          'amt': amount,
+          'nt': 'Withdraw ke $bankName',
+          'src': sourceInfo
+        },
+      );
+
+      return {
+        'status': 'SUCCESS',
+        'message': 'Penarikan Berhasil',
         'detail': sourceInfo
       };
     });
   }
 
-  // ... (Fungsi withdraw & getHistory tetap ada dibawah sini) ...
-  Future<Map<String, dynamic>> withdraw({required int userId, required double amount, required String bankName, required String accountNumber}) async { return {}; }
-  Future<List<Map<String, dynamic>>> getHistory(int userId) async { return []; }
+  // ====================================================================
+  // 3. FUNGSI GET HISTORY (LENGKAP)
+  // ====================================================================
+  Future<List<Map<String, dynamic>>> getHistory(int userId) async {
+    final result = await _db.connection.execute(
+      Sql.named('''
+        SELECT 
+          p.id, 
+          p.amount, 
+          p.status, 
+          p.created_at, 
+          p.note,
+          p.description,
+          COALESCE(m.name, 'Withdraw / Transfer') as title 
+        FROM payments p
+        LEFT JOIN merchants m ON p.merchant_id = m.id
+        WHERE p.user_id = @uid
+        ORDER BY p.created_at DESC
+      '''),
+      parameters: {'uid': userId},
+    );
+
+    return result.map((row) {
+      final rawAmount = row[1];
+      final double amount = (rawAmount is num) 
+          ? rawAmount.toDouble() 
+          : double.tryParse(rawAmount.toString()) ?? 0.0;
+      
+      final dateRaw = row[3] as DateTime;
+      final dateStr = "${dateRaw.day}/${dateRaw.month}/${dateRaw.year} ${dateRaw.hour}:${dateRaw.minute}";
+
+      return {
+        'id': row[0],
+        'amount': amount,
+        'status': row[2],
+        'date': dateStr,
+        'note': row[4] ?? '-',
+        'source': row[5] ?? 'FIAT',
+        'title': row[6], 
+      };
+    }).toList();
+  }
 }

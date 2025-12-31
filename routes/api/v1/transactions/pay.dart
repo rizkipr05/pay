@@ -17,15 +17,15 @@ Future<Response> onRequest(RequestContext context) async {
     }
 
     final result = await service.pay(
-      userId: int.parse(body['user_id'].toString()),
-      amount: double.parse(body['amount'].toString()),
-      merchantId: int.parse(body['merchant_id'].toString()),
-      merchantName: body['merchant_name']?.toString(),
-      note: body['note']?.toString(),
-      // PARAMETER BARU DARI FRONTEND:
-      useSplitPayment: body['use_split_payment'] == true, 
-      convertFromSymbol: body['convert_from']?.toString(),
-    );
+        userId: int.parse(body['user_id'].toString()),
+        amount: double.parse(body['amount'].toString()),
+        merchantId: int.parse(body['merchant_id'].toString()),
+        merchantName: body['merchant_name']?.toString(),
+        note: body['note']?.toString(),
+        // BACA PARAMETER BARU:
+        isSplit: body['is_split'] == true, 
+        cryptoAsset: body['crypto_asset']?.toString(),
+      );
 
     return Response.json(body: result);
 
