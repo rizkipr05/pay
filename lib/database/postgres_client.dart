@@ -17,7 +17,7 @@ class PostgresClient {
     final dbPort = int.tryParse(Platform.environment['DB_PORT'] ?? '5432') ?? 5432;
     final dbName = Platform.environment['DB_NAME'] ?? 'qryptopay_db';
     final dbUser = Platform.environment['DB_USER'] ?? 'postgres';
-    final dbPass = Platform.environment['DB_PASSWORD'] ?? 'password';
+    final dbPass = Platform.environment['DB_PASS'] ?? 'password';
 
     print("🏊 Membuat Pool Database ke $dbHost...");
 

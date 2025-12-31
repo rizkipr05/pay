@@ -12,36 +12,35 @@ class AuthService {
     required String password,
   }) async {
     
-    // 1. UPDATE QUERY SQL
-    // Sesuaikan dengan nama tabel di Railway: username, password, role
+    // 1. UPDATE QUERY SESUAI BACKUP.SQL
+    // Tabel 'users' punya kolom: full_name, email, password_hash, role
     final result = await _db.connection.execute(
-      Sql.named("SELECT id, username, email, password, role FROM users WHERE email = @email"),
+      Sql.named("SELECT id, full_name, email, password_hash, role FROM users WHERE email = @email"),
       parameters: {'email': email},
     );
 
-    // 2. Cek apakah email ditemukan
+    // 2. Cek Email
     if (result.isEmpty) {
       throw Exception("Email tidak terdaftar.");
     }
 
-    // 3. Ambil data user
     final user = result.first.toColumnMap();
 
-    // 4. CEK PASSWORD (PLAIN TEXT)
-    // Kita bandingkan kolom 'password' (bukan password_hash)
-    if (user['password'].toString().trim() != password.trim()) {
+    // 3. CEK PASSWORD
+    // Di backup.sql kolomnya 'password_hash' dan isinya '123456' (plain text)
+    if (user['password_hash'].toString().trim() != password.trim()) {
       throw Exception("Password salah.");
     }
 
-    // 5. Login Sukses
+    // 4. Login Sukses
     return {
       'status': 'SUCCESS',
       'message': 'Login Berhasil',
       'data': {
         'id': user['id'],
-        'full_name': user['username'], // Mapping: username db -> full_name json
+        'full_name': user['full_name'], // Sesuai kolom DB
         'email': user['email'],
-        'kyc_level': user['role'],     // Mapping: role db -> kyc_level json
+        'kyc_level': user['role'],      // Sesuai kolom DB
       }
     };
   }
