@@ -68,49 +68,61 @@ class TransactionService {
   }
 
   // ====================================================================
-  // 2. FUNGSI WITHDRAW (YANG KITA PERBAIKI)
+  // 2. FUNGSI WITHDRAW (DEBUG MODE)
   // ====================================================================
   Future<Map<String, dynamic>> withdraw({
     required int userId,
     required double amount,
-    // 👇 WAJIB ADA: Agar tidak error "undefined name"
-    required String bankName,       
+    required String bankName,
     required String accountNumber,
   }) async {
-    // Menggunakan runTx agar Aman (Transaction Database)
+    print("\n🚀 [DEBUG START] Request Withdraw UserID: $userId, Nominal: $amount");
+
     return await _db.connection.runTx<Map<String, dynamic>>((session) async {
       
-      // A. VALIDASI: Cek Saldo Fiat di Database
-      // Gunakan FOR UPDATE untuk mengunci baris agar tidak race condition
+      // A. CEK SALDO
+      print("🔍 [DEBUG] 1. Mengecek saldo user...");
       final walletRes = await session.execute(
         Sql.named('SELECT id, balance FROM fiat_wallets WHERE user_id = @uid FOR UPDATE'),
         parameters: {'uid': userId},
       );
 
       if (walletRes.isEmpty) {
-        throw Exception("Wallet Fiat tidak ditemukan. User ID salah?");
+        print("❌ [DEBUG] Wallet tidak ditemukan untuk User ID $userId");
+        throw Exception("Wallet Fiat tidak ditemukan.");
       }
 
       final walletId = walletRes.first[0];
-      // Parsing aman (num to double)
-      final currentBalance = (walletRes.first[1] as num).toDouble();
+      // Parsing Balance dengan aman
+      final rawBal = walletRes.first[1];
+      final currentBalance = (rawBal is num) ? rawBal.toDouble() : double.tryParse(rawBal.toString()) ?? 0.0;
+      
+      print("💰 [DEBUG] Saldo Awal di DB: $currentBalance");
 
-      // B. CEK KECUKUPAN SALDO
+      // B. CEK KECUKUPAN
       if (currentBalance < amount) {
-        throw Exception('Saldo Rupiah tidak cukup! (Punya: ${currentBalance}, Butuh: $amount)');
+        print("❌ [DEBUG] GAGAL: Saldo Kurang (Butuh: $amount, Punya: $currentBalance)");
+        throw Exception('Saldo tidak cukup!');
       }
 
-      // C. ACTION: POTONG SALDO (UPDATE) ✂️
-      await session.execute(
+      // C. UPDATE SALDO (POTONG)
+      print("✂️ [DEBUG] 2. Melakukan Query UPDATE saldo...");
+      final updateResult = await session.execute(
         Sql.named('UPDATE fiat_wallets SET balance = balance - @amt WHERE id = @wid'),
         parameters: {
           'amt': amount, 
           'wid': walletId
         },
       );
+      
+      print("✅ [DEBUG] Query Update Selesai. Affected Rows: ${updateResult.affectedRows}");
+      // Jika affectedRows = 0, berarti ID salah atau tidak ada yg berubah.
+      // Jika affectedRows = 1, berarti Database SUDAH dipotong (sementara).
 
-      // D. LOGGING: CATAT HISTORY (INSERT) 📝
-      // Kita simpan Info Bank di kolom 'note' dan 'description'
+      // D. INSERT HISTORY
+      print("📝 [DEBUG] 3. Mencatat ke tabel payments...");
+      
+      // PERHATIAN: Jika 'source_type' belum ada di DB, ini akan bikin ROLLBACK
       await session.execute(
         Sql.named('''
           INSERT INTO payments (user_id, amount, status, description, created_at, note, source_type)
@@ -119,16 +131,17 @@ class TransactionService {
         parameters: {
           'uid': userId,
           'amt': amount,
-          // Catat Bank & No Rekening di sini 👇
           'nt': '$bankName - $accountNumber', 
         },
       );
+      
+      print("🏁 [DEBUG] 4. Insert History Sukses. Commit Transaksi...");
 
       return {
         "status": "SUCCESS",
         "message": "Penarikan Berhasil",
         "remaining_balance": currentBalance - amount,
-        "detail": "Transfer ke $bankName ($accountNumber)"
+        "detail": "Transfer ke $bankName"
       };
     });
   }
