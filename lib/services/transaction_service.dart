@@ -161,15 +161,20 @@ class TransactionService {
   // ====================================================================
   // 2. FUNGSI WITHDRAW (LENGKAP)
   // ====================================================================
+// ====================================================================
+  // 2. FUNGSI WITHDRAW (Update Parameter bankName & accountNumber)
+  // ====================================================================
   Future<Map<String, dynamic>> withdraw({
     required int userId,
     required double amount,
-    required String bankName,
+    // 👇 PASTIKAN 2 BARIS INI ADA:
+    required String bankName,       
     required String accountNumber,
   }) async {
-    const double SOL_PRICE = 500000.0; // Dummy
+    const double SOL_PRICE = 500000.0; // Dummy Price
 
     return await _db.connection.runTx<Map<String, dynamic>>((session) async {
+      // 1. Ambil Saldo Fiat User
       final fiatRes = await session.execute(
         Sql.named('SELECT id, balance FROM fiat_wallets WHERE user_id = @uid FOR UPDATE'),
         parameters: {'uid': userId},
@@ -181,7 +186,7 @@ class TransactionService {
       final double currentFiat = (fiatRes.first[1] as num).toDouble();
       String sourceInfo = "FIAT";
 
-      // Logic Auto Convert (Mirip Split Payment tapi otomatis SOL)
+      // 2. Logic Auto Convert (Jika saldo kurang)
       if (currentFiat < amount) {
         double shortage = amount - currentFiat;
         final cryptoRes = await session.execute(
@@ -196,6 +201,7 @@ class TransactionService {
         
         if (currentSol < solNeeded) throw Exception("Saldo Total tidak cukup!");
 
+        // Potong Crypto & Tambah ke Fiat
         await session.execute(
           Sql.named('UPDATE crypto_wallets SET balance = balance - @sol WHERE id = @cid'),
           parameters: {'sol': solNeeded, 'cid': cryptoId},
@@ -207,11 +213,13 @@ class TransactionService {
         sourceInfo = "HYBRID (FIAT + ${solNeeded.toStringAsFixed(4)} SOL)";
       }
 
+      // 3. Potong Saldo Fiat Utama (Withdraw)
       await session.execute(
         Sql.named('UPDATE fiat_wallets SET balance = balance - @amt WHERE id = @fid'),
         parameters: {'amt': amount, 'fid': fiatId},
       );
 
+      // 4. Catat History (Gunakan bankName & accountNumber disini)
       await session.execute(
         Sql.named('''
           INSERT INTO payments (user_id, amount, status, description, created_at, note, source_type)
@@ -220,7 +228,8 @@ class TransactionService {
         parameters: {
           'uid': userId,
           'amt': amount,
-          'nt': 'Withdraw ke $bankName',
+          // 👇 Di sini bankName & accountNumber dipakai
+          'nt': 'Withdraw ke $bankName - $accountNumber', 
           'src': sourceInfo
         },
       );
