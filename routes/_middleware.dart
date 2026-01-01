@@ -6,12 +6,14 @@ import '../lib/database/postgres_client.dart';
 import '../lib/services/auth_service.dart';
 import '../lib/services/transaction_service.dart';
 import '../lib/services/admin_service.dart';
+import '../lib/services/wallet_service.dart';
 
 // Inisialisasi Service (Singleton)
 final _dbClient = PostgresClient();
 final _authService = AuthService(_dbClient);
 final _trxService = TransactionService(_dbClient);
 final _adminService = AdminService(_dbClient);
+final _walletService = WalletService(_dbClient);
 
 Handler middleware(Handler handler) {
   // 1. Definisikan Header CORS secara global
@@ -28,7 +30,8 @@ Handler middleware(Handler handler) {
       .use(provider<PostgresClient>((_) => _dbClient))
       .use(provider<AuthService>((_) => _authService))
       .use(provider<TransactionService>((_) => _trxService))
-      .use(provider<AdminService>((_) => _adminService));
+      .use(provider<AdminService>((_) => _adminService))
+      .use(provider<WalletService>((_) => _walletService));
 
   return (context) async {
     // A. HANDLE PREFLIGHT (OPTIONS)
