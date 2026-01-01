@@ -68,7 +68,7 @@ class TransactionService {
   }
 
   // ====================================================================
-  // 2. FUNGSI WITHDRAW (DEBUG MODE)
+  // 2. FUNGSI WITHDRAW (ULTIMATE DEBUG MODE)
   // ====================================================================
   Future<Map<String, dynamic>> withdraw({
     required int userId,
@@ -76,72 +76,60 @@ class TransactionService {
     required String bankName,
     required String accountNumber,
   }) async {
-    print("\n🚀 [DEBUG START] Request Withdraw UserID: $userId, Nominal: $amount");
+    // DIAGNOSA 3: Cek User ID di Log Server
+    print("\n🚀 [DEBUG START] Request Withdraw masuk!");
+    print("👤 [DEBUG] Target User ID: $userId"); 
+    print("💸 [DEBUG] Nominal: $amount");
 
     return await _db.connection.runTx<Map<String, dynamic>>((session) async {
       
-      // A. CEK SALDO
-      print("🔍 [DEBUG] 1. Mengecek saldo user...");
+      // A. CEK SALDO (Wajib ada biar gak error)
       final walletRes = await session.execute(
         Sql.named('SELECT id, balance FROM fiat_wallets WHERE user_id = @uid FOR UPDATE'),
         parameters: {'uid': userId},
       );
 
       if (walletRes.isEmpty) {
-        print("❌ [DEBUG] Wallet tidak ditemukan untuk User ID $userId");
-        throw Exception("Wallet Fiat tidak ditemukan.");
+        print("❌ [DEBUG] Wallet User ID $userId TIDAK DITEMUKAN di DB!");
+        throw Exception("Wallet tidak ditemukan");
       }
 
       final walletId = walletRes.first[0];
-      // Parsing Balance dengan aman
-      final rawBal = walletRes.first[1];
-      final currentBalance = (rawBal is num) ? rawBal.toDouble() : double.tryParse(rawBal.toString()) ?? 0.0;
-      
-      print("💰 [DEBUG] Saldo Awal di DB: $currentBalance");
+      final currentBalance = (walletRes.first[1] as num).toDouble();
+      print("💰 [DEBUG] Saldo Awal di Database: $currentBalance");
 
-      // B. CEK KECUKUPAN
-      if (currentBalance < amount) {
-        print("❌ [DEBUG] GAGAL: Saldo Kurang (Butuh: $amount, Punya: $currentBalance)");
-        throw Exception('Saldo tidak cukup!');
-      }
+      if (currentBalance < amount) throw Exception('Saldo tidak cukup!');
 
-      // C. UPDATE SALDO (POTONG)
-      print("✂️ [DEBUG] 2. Melakukan Query UPDATE saldo...");
-      final updateResult = await session.execute(
+      // B. UPDATE SALDO (Inti Masalah)
+      print("✂️ [DEBUG] Mengeksekusi Query UPDATE...");
+      final updateRes = await session.execute(
         Sql.named('UPDATE fiat_wallets SET balance = balance - @amt WHERE id = @wid'),
-        parameters: {
-          'amt': amount, 
-          'wid': walletId
-        },
+        parameters: {'amt': amount, 'wid': walletId},
       );
-      
-      print("✅ [DEBUG] Query Update Selesai. Affected Rows: ${updateResult.affectedRows}");
-      // Jika affectedRows = 0, berarti ID salah atau tidak ada yg berubah.
-      // Jika affectedRows = 1, berarti Database SUDAH dipotong (sementara).
+      print("✅ [DEBUG] Update Selesai. Baris terpengaruh: ${updateRes.affectedRows}");
 
-      // D. INSERT HISTORY
-      print("📝 [DEBUG] 3. Mencatat ke tabel payments...");
-      
-      // PERHATIAN: Jika 'source_type' belum ada di DB, ini akan bikin ROLLBACK
+      // DIAGNOSA 2: Sederhanakan INSERT untuk cegah Rollback
+      // Kita hardcode dulu description & note untuk memastikan tidak ada error format string
+      print("📝 [DEBUG] Mencatat History (Simplified)...");
       await session.execute(
         Sql.named('''
           INSERT INTO payments (user_id, amount, status, description, created_at, note, source_type)
-          VALUES (@uid, @amt, 'SUCCESS', 'WITHDRAWAL', NOW(), @nt, 'FIAT')
+          VALUES (@uid, @amt, 'SUCCESS', 'WITHDRAW TEST', NOW(), 'DEBUG MODE', 'FIAT')
         '''),
         parameters: {
           'uid': userId,
           'amt': amount,
-          'nt': '$bankName - $accountNumber', 
         },
       );
-      
-      print("🏁 [DEBUG] 4. Insert History Sukses. Commit Transaksi...");
 
+      print("🏁 [DEBUG] Commit Transaksi.");
+
+      // DIAGNOSA 1: Ganti Pesan Return (Tracer Bullet)
       return {
         "status": "SUCCESS",
-        "message": "Penarikan Berhasil",
-        "remaining_balance": currentBalance - amount,
-        "detail": "Transfer ke $bankName"
+        // 👇 JIKA INI MUNCUL DI HP, BERARTI KODE BARU SUDAH JALAN
+        "message": "TESTING SALDO BARU 123", 
+        "remaining_balance": currentBalance - amount
       };
     });
   }
