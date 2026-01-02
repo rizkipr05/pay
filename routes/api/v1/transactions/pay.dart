@@ -1,4 +1,3 @@
-// routes/api/v1/transactions/pay.dart
 import 'dart:io';
 import 'package:dart_frog/dart_frog.dart';
 import '../../../../lib/services/transaction_service.dart';
@@ -21,7 +20,7 @@ Future<Response> onRequest(RequestContext context) async {
       );
     }
 
-    // 3. ✅ Parsing Aman & Panggil Service
+    // 3. ✅ Parsing Aman & LENGKAP (Anti-Crash String/Num)
     final result = await service.pay(
         userId: int.parse(body['user_id'].toString()),        
         amount: double.parse(body['amount'].toString()),      
@@ -35,16 +34,16 @@ Future<Response> onRequest(RequestContext context) async {
         isSplit: body['is_split'] == true, 
         cryptoAsset: body['crypto_asset']?.toString(),
         
-        // 🔥 Kirim 'fiat_used' ke parameter 'fiatAmount' di service
+        // 🔥 Tangkap parameter fiat_used dari Frontend
         fiatAmount: body['fiat_used'] != null 
             ? double.parse(body['fiat_used'].toString()) 
-            : null // Biarkan null jika tidak ada, nanti service handle
+            : null
     );
 
     return Response.json(body: result);
 
   } catch (e) {
-    print("🔥 Error Pay: $e");
+    print("🔥 Error Pay Endpoint: $e");
     return Response.json(
       statusCode: 500, 
       body: {'status': 'ERROR', 'message': e.toString().replaceAll('Exception: ', '')}
