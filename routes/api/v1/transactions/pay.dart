@@ -3,7 +3,6 @@ import 'package:dart_frog/dart_frog.dart';
 import '../../../../lib/services/transaction_service.dart';
 
 Future<Response> onRequest(RequestContext context) async {
-  // 1. Validasi Method HTTP
   if (context.request.method != HttpMethod.post) {
     return Response(statusCode: HttpStatus.methodNotAllowed);
   }
@@ -12,29 +11,26 @@ Future<Response> onRequest(RequestContext context) async {
     final body = await context.request.json();
     final service = context.read<TransactionService>();
 
-    // 2. Validasi Data Wajib
     if (body['user_id'] == null || body['amount'] == null || body['merchant_id'] == null) {
       return Response.json(
         statusCode: 400, 
-        body: {'status': 'FAILED', 'message': 'Data Transaksi Kurang Lengkap (user_id/amount/merchant_id)'}
+        body: {'status': 'FAILED', 'message': 'Data Kurang Lengkap'}
       );
     }
 
-    // 3. ✅ Parsing Aman & LENGKAP (Anti-Crash String/Num)
+    // ✅ FIX UTAMA: Gunakan .toString() lalu .parse() agar ANTI-CRASH
     final result = await service.pay(
         userId: int.parse(body['user_id'].toString()),        
         amount: double.parse(body['amount'].toString()),      
         merchantId: int.parse(body['merchant_id'].toString()), 
         
-        // Data Opsional
         merchantName: body['merchant_name']?.toString(),      
         note: body['note']?.toString(),                       
         
-        // Logika Split Payment
         isSplit: body['is_split'] == true, 
         cryptoAsset: body['crypto_asset']?.toString(),
         
-        // 🔥 Tangkap parameter fiat_used dari Frontend
+        // Parameter ini sekarang sudah dikenali oleh service di atas
         fiatAmount: body['fiat_used'] != null 
             ? double.parse(body['fiat_used'].toString()) 
             : null
