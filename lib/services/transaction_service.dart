@@ -68,7 +68,7 @@ class TransactionService {
   }
 
   // ====================================================================
-  // 2. FUNGSI WITHDRAW (ULTIMATE DEBUG MODE)
+  // 2. FUNGSI WITHDRAW (VERSI PRODUCTION / BERSIH)
   // ====================================================================
   Future<Map<String, dynamic>> withdraw({
     required int userId,
@@ -76,73 +76,70 @@ class TransactionService {
     required String bankName,
     required String accountNumber,
   }) async {
-    // DIAGNOSA 3: Cek User ID di Log Server
-    print("\n🚀 [DEBUG START] Request Withdraw masuk!");
-    print("👤 [DEBUG] Target User ID: $userId"); 
-    print("💸 [DEBUG] Nominal: $amount");
-
+    
     return await _db.connection.runTx<Map<String, dynamic>>((session) async {
       
-      // A. CEK SALDO (Wajib ada biar gak error)
+      // A. CEK SALDO
       final walletRes = await session.execute(
         Sql.named('SELECT id, balance FROM fiat_wallets WHERE user_id = @uid FOR UPDATE'),
         parameters: {'uid': userId},
       );
 
-      if (walletRes.isEmpty) {
-        print("❌ [DEBUG] Wallet User ID $userId TIDAK DITEMUKAN di DB!");
-        throw Exception("Wallet tidak ditemukan");
-      }
+      if (walletRes.isEmpty) throw Exception("Wallet tidak ditemukan");
 
       final walletId = walletRes.first[0];
-      final currentBalance = (walletRes.first[1] as num).toDouble();
-      print("💰 [DEBUG] Saldo Awal di Database: $currentBalance");
+      final rawBal = walletRes.first[1];
+      final currentBalance = (rawBal is num) ? rawBal.toDouble() : double.tryParse(rawBal.toString()) ?? 0.0;
 
-      if (currentBalance < amount) throw Exception('Saldo tidak cukup!');
+      // B. VALIDASI KECUKUPAN SALDO
+      if (currentBalance < amount) {
+        throw Exception('Saldo tidak cukup!');
+      }
 
-      // B. UPDATE SALDO (Inti Masalah)
-      print("✂️ [DEBUG] Mengeksekusi Query UPDATE...");
-      final updateRes = await session.execute(
+      // C. EKSEKUSI POTONG SALDO
+      await session.execute(
         Sql.named('UPDATE fiat_wallets SET balance = balance - @amt WHERE id = @wid'),
         parameters: {'amt': amount, 'wid': walletId},
       );
-      print("✅ [DEBUG] Update Selesai. Baris terpengaruh: ${updateRes.affectedRows}");
 
-      // DIAGNOSA 2: Sederhanakan INSERT untuk cegah Rollback
-      // Kita hardcode dulu description & note untuk memastikan tidak ada error format string
-      print("📝 [DEBUG] Mencatat History (Simplified)...");
+      // D. CATAT HISTORY (Sudah menggunakan Data Asli, bukan 'DEBUG MODE' lagi)
       await session.execute(
         Sql.named('''
           INSERT INTO payments (user_id, amount, status, description, created_at, note, source_type)
-          VALUES (@uid, @amt, 'SUCCESS', 'WITHDRAW TEST', NOW(), 'DEBUG MODE', 'FIAT')
+          VALUES (@uid, @amt, 'SUCCESS', 'WITHDRAWAL', NOW(), @nt, 'FIAT')
         '''),
         parameters: {
           'uid': userId,
           'amt': amount,
+          // ✅ KEMBALI MENCATAT BANK & REKENING ASLI
+          'nt': '$bankName - $accountNumber', 
         },
       );
 
-      print("🏁 [DEBUG] Commit Transaksi.");
-
-      // DIAGNOSA 1: Ganti Pesan Return (Tracer Bullet)
       return {
         "status": "SUCCESS",
-        // 👇 JIKA INI MUNCUL DI HP, BERARTI KODE BARU SUDAH JALAN
-        "message": "TESTING SALDO BARU 123", 
-        "remaining_balance": currentBalance - amount
+        "message": "Penarikan Berhasil",
+        "remaining_balance": currentBalance - amount,
+        "detail": "Transfer ke $bankName"
       };
     });
   }
 
   // ====================================================================
-  // 3. FUNGSI GET HISTORY (Pelengkap)
+  // 3. FUNGSI GET HISTORY (VERSI FIX AMOUNT 0)
   // ====================================================================
   Future<List<Map<String, dynamic>>> getHistory(int userId) async {
     final result = await _db.connection.execute(
       Sql.named('''
         SELECT 
-          p.id, p.amount, p.status, p.created_at, p.note, p.description, 
-          COALESCE(m.name, 'System') as title, p.source_type
+          p.id, 
+          p.amount, 
+          p.status, 
+          p.created_at, 
+          p.note, 
+          p.description, 
+          COALESCE(m.name, 'System') as title, 
+          p.source_type
         FROM payments p
         LEFT JOIN merchants m ON p.merchant_id = m.id
         WHERE p.user_id = @uid
@@ -152,13 +149,17 @@ class TransactionService {
     );
 
     return result.map((row) {
+      // 🛠️ PERBAIKAN DI SINI:
+      // Gunakan .toString() lalu tryParse agar aman dari tipe data String/Numeric
       final rawAmount = row[1];
-      final double amount = (rawAmount is num) ? rawAmount.toDouble() : 0.0;
+      final double amount = double.tryParse(rawAmount.toString()) ?? 0.0;
+
+      // Ambil Tanggal
       final dateRaw = row[3] as DateTime;
 
       return {
         'id': row[0],
-        'amount': amount,
+        'amount': amount, // Sekarang pasti angka asli, bukan 0 lagi
         'status': row[2],
         'date': "${dateRaw.day}/${dateRaw.month}/${dateRaw.year} ${dateRaw.hour}:${dateRaw.minute}",
         'note': row[4] ?? '-',
