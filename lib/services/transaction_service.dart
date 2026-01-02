@@ -7,7 +7,7 @@ class TransactionService {
 
   TransactionService(this._db);
 
-  // HARGA DUMMY (Untuk fitur Smart Pay / Exchange)
+  // HARGA DUMMY (Untuk fitur Smart Pay / Exchange nanti)
   final Map<String, double> cryptoPrices = {
     'BTC': 1500000000.0, 
     'ETH': 40000000.0,   
@@ -60,7 +60,7 @@ class TransactionService {
             parameters: {'amt': amount, 'fid': fiatId}
           );
       } else {
-          // Logika Split (Contoh sederhana: Habiskan Fiat)
+          // Logika Split (Habiskan Fiat, Sisanya Crypto - Implementasi Sederhana)
           await session.execute(
             Sql.named('UPDATE fiat_wallets SET balance = 0 WHERE id = @fid'), 
             parameters: {'fid': fiatId}
@@ -79,7 +79,7 @@ class TransactionService {
   }
 
   // ====================================================================
-  // 2. FUNGSI WITHDRAW (VERSI BERSIH / PRODUCTION)
+  // 2. FUNGSI WITHDRAW (VERSI PRODUCTION / BERSIH)
   // ====================================================================
   Future<Map<String, dynamic>> withdraw({
     required int userId,
@@ -99,6 +99,7 @@ class TransactionService {
 
       final walletId = walletRes.first[0];
       final rawBal = walletRes.first[1];
+      // Parsing Balance Aman
       final currentBalance = (rawBal is num) ? rawBal.toDouble() : double.tryParse(rawBal.toString()) ?? 0.0;
 
       // B. VALIDASI
@@ -110,7 +111,7 @@ class TransactionService {
         parameters: {'amt': amount, 'wid': walletId},
       );
 
-      // D. LOGGING: CATAT HISTORY ASLI
+      // D. LOGGING: CATAT HISTORY ASLI (Bukan Debug Mode)
       await session.execute(
         Sql.named('''
           INSERT INTO payments (user_id, amount, status, description, created_at, note, source_type)
@@ -119,7 +120,7 @@ class TransactionService {
         parameters: {
           'uid': userId,
           'amt': amount,
-          'nt': '$bankName - $accountNumber', // ✅ Mencatat nama Bank & Rekening asli
+          'nt': '$bankName - $accountNumber', // ✅ Mencatat nama Bank & Rekening
         },
       );
 
@@ -133,7 +134,7 @@ class TransactionService {
   }
 
   // ====================================================================
-  // 3. FUNGSI GET HISTORY (ANTI ERROR Rp 0)
+  // 3. FUNGSI GET HISTORY (FIX RP 0)
   // ====================================================================
   Future<List<Map<String, dynamic>>> getHistory(int userId) async {
     final result = await _db.connection.execute(
@@ -151,7 +152,7 @@ class TransactionService {
 
     return result.map((row) {
       final rawAmount = row[1];
-      // ✅ Parsing Aman: Mengubah apapun jadi double (fix masalah Rp 0)
+      // ✅ Solusi Anti-Error String/Num
       final double amount = (rawAmount is num) ? rawAmount.toDouble() : double.tryParse(rawAmount.toString()) ?? 0.0;
       final dateRaw = row[3] as DateTime;
 
