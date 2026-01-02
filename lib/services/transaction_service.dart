@@ -7,15 +7,15 @@ class TransactionService {
 
   TransactionService(this._db);
 
-  // HARGA DUMMY (Untuk fitur Smart Pay / Exchange nanti)
+  // HARGA DUMMY (Pastikan ini ter-update atau ambil dari API real-time idealnya)
   final Map<String, double> cryptoPrices = {
-    'BTC': 1500000000.0, 
+    'BTC': 15000000.0, 
     'ETH': 40000000.0,   
     'SOL': 500000.0,     
   };
 
   // ====================================================================
-  // 1. FUNGSI PAY (PEMBAYARAN QRIS / MERCHANT)
+  // 1. FUNGSI PAY (UPDATED: SUPPORT SPLIT PAYMENT)
   // ====================================================================
   Future<Map<String, dynamic>> pay({
     required int userId,
@@ -25,9 +25,12 @@ class TransactionService {
     String? note,
     bool isSplit = false, 
     String? cryptoAsset,
+    // 👇 TAMBAHAN PARAMETER BARU
+    double? fiatAmount, 
   }) async {
     return await _db.connection.runTx<Map<String, dynamic>>((session) async {
-      // 1. Cek Merchant & Upsert (Agar tidak error jika merchant baru)
+      
+      // 1. Cek Merchant & Upsert
       final merchantCheck = await session.execute(
         Sql.named('SELECT id FROM merchants WHERE id = @mid'), 
         parameters: {'mid': merchantId}
@@ -39,7 +42,7 @@ class TransactionService {
          );
       }
 
-      // 2. Ambil Saldo Fiat
+      // 2. Ambil Saldo Fiat User
       final walletRes = await session.execute(
         Sql.named('SELECT id, balance FROM fiat_wallets WHERE user_id = @uid FOR UPDATE'), 
         parameters: {'uid': userId}
@@ -50,9 +53,10 @@ class TransactionService {
       final currentFiat = (walletRes.first[1] as num).toDouble();
       
       String sourceDetail = "FIAT";
-      
-      // 3. Eksekusi Potong Saldo
+
+      // 3. LOGIKA PEMBAYARAN (FULL FIAT vs SPLIT)
       if (!isSplit) {
+          // --- KASUS 1: BAYAR FULL PAKAI RUPIAH ---
           if (currentFiat < amount) throw Exception("Saldo Kurang.");
           
           await session.execute(
@@ -60,12 +64,57 @@ class TransactionService {
             parameters: {'amt': amount, 'fid': fiatId}
           );
       } else {
-          // Logika Split (Habiskan Fiat, Sisanya Crypto - Implementasi Sederhana)
-          await session.execute(
-            Sql.named('UPDATE fiat_wallets SET balance = 0 WHERE id = @fid'), 
-            parameters: {'fid': fiatId}
+          // --- KASUS 2: SPLIT PAYMENT (FIAT + CRYPTO) ---
+          if (cryptoAsset == null) throw Exception("Aset Crypto harus dipilih untuk Split Payment.");
+          
+          // a. Hitung berapa Fiat yang akan dipakai
+          // Jika fiatAmount null, kita asumsikan habiskan semua saldo fiat yang ada
+          double fiatToDeduct = fiatAmount ?? currentFiat; 
+          
+          // Validasi agar tidak potong lebih dari yang dimiliki
+          if (fiatToDeduct > currentFiat) fiatToDeduct = currentFiat;
+
+          // b. Hitung sisa tagihan yang harus dibayar pakai Crypto
+          double remainingBill = amount - fiatToDeduct;
+          if (remainingBill <= 0) throw Exception("Perhitungan Split Error: Tagihan tertutup Fiat semua.");
+
+          // c. Hitung Konversi Crypto
+          double cryptoPrice = cryptoPrices[cryptoAsset] ?? 0.0;
+          if (cryptoPrice == 0) throw Exception("Harga $cryptoAsset tidak tersedia.");
+          
+          double cryptoNeeded = remainingBill / cryptoPrice;
+
+          // d. Cek Wallet Crypto User
+          final cryptoRes = await session.execute(
+            Sql.named("SELECT id, balance FROM crypto_wallets WHERE user_id = @uid AND symbol = @sym FOR UPDATE"),
+            parameters: {'uid': userId, 'sym': cryptoAsset}
           );
-          sourceDetail = "SPLIT PAYMENT"; 
+          
+          if (cryptoRes.isEmpty) throw Exception("Anda tidak memiliki wallet $cryptoAsset.");
+          
+          final cryptoId = cryptoRes.first[0];
+          final currentCrypto = (cryptoRes.first[1] as num).toDouble();
+
+          if (currentCrypto < cryptoNeeded) {
+             throw Exception("Saldo $cryptoAsset tidak cukup untuk menutupi kekurangan Rp $remainingBill");
+          }
+
+          // e. EKSEKUSI POTONG DUA-DUANYA
+          // Potong Fiat
+          if (fiatToDeduct > 0) {
+            await session.execute(
+              Sql.named('UPDATE fiat_wallets SET balance = balance - @amt WHERE id = @fid'), 
+              parameters: {'amt': fiatToDeduct, 'fid': fiatId}
+            );
+          }
+          
+          // Potong Crypto
+          await session.execute(
+            Sql.named('UPDATE crypto_wallets SET balance = balance - @amt WHERE id = @cid'), 
+            parameters: {'amt': cryptoNeeded, 'cid': cryptoId}
+          );
+
+          sourceDetail = "SPLIT (Rp ${fiatToDeduct.toInt()} + ${cryptoNeeded.toStringAsFixed(6)} $cryptoAsset)"; 
       }
 
       // 4. Catat History
@@ -79,7 +128,7 @@ class TransactionService {
   }
 
   // ====================================================================
-  // 2. FUNGSI WITHDRAW (VERSI PRODUCTION / BERSIH)
+  // 2. FUNGSI WITHDRAW (TIDAK PERLU DIUBAH - SUDAH BENAR)
   // ====================================================================
   Future<Map<String, dynamic>> withdraw({
     required int userId,
@@ -88,8 +137,6 @@ class TransactionService {
     required String accountNumber,
   }) async {
     return await _db.connection.runTx<Map<String, dynamic>>((session) async {
-      
-      // A. CEK SALDO
       final walletRes = await session.execute(
         Sql.named('SELECT id, balance FROM fiat_wallets WHERE user_id = @uid FOR UPDATE'),
         parameters: {'uid': userId},
@@ -99,19 +146,15 @@ class TransactionService {
 
       final walletId = walletRes.first[0];
       final rawBal = walletRes.first[1];
-      // Parsing Balance Aman
       final currentBalance = (rawBal is num) ? rawBal.toDouble() : double.tryParse(rawBal.toString()) ?? 0.0;
 
-      // B. VALIDASI
       if (currentBalance < amount) throw Exception('Saldo tidak cukup!');
 
-      // C. ACTION: POTONG SALDO
       await session.execute(
         Sql.named('UPDATE fiat_wallets SET balance = balance - @amt WHERE id = @wid'),
         parameters: {'amt': amount, 'wid': walletId},
       );
 
-      // D. LOGGING: CATAT HISTORY ASLI (Bukan Debug Mode)
       await session.execute(
         Sql.named('''
           INSERT INTO payments (user_id, amount, status, description, created_at, note, source_type)
@@ -120,7 +163,7 @@ class TransactionService {
         parameters: {
           'uid': userId,
           'amt': amount,
-          'nt': '$bankName - $accountNumber', // ✅ Mencatat nama Bank & Rekening
+          'nt': '$bankName - $accountNumber', 
         },
       );
 
@@ -134,7 +177,7 @@ class TransactionService {
   }
 
   // ====================================================================
-  // 3. FUNGSI GET HISTORY (FIX RP 0)
+  // 3. FUNGSI GET HISTORY (TIDAK PERLU DIUBAH - SUDAH BENAR)
   // ====================================================================
   Future<List<Map<String, dynamic>>> getHistory(int userId) async {
     final result = await _db.connection.execute(
@@ -152,7 +195,6 @@ class TransactionService {
 
     return result.map((row) {
       final rawAmount = row[1];
-      // ✅ Solusi Anti-Error String/Num
       final double amount = (rawAmount is num) ? rawAmount.toDouble() : double.tryParse(rawAmount.toString()) ?? 0.0;
       final dateRaw = row[3] as DateTime;
 
