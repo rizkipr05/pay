@@ -1,10 +1,8 @@
-// routes/api/v1/transactions/withdraw.dart
 import 'dart:io';
 import 'package:dart_frog/dart_frog.dart';
 import '../../../../lib/services/transaction_service.dart';
 
 Future<Response> onRequest(RequestContext context) async {
-  // Hanya terima POST
   if (context.request.method != HttpMethod.post) {
     return Response(statusCode: HttpStatus.methodNotAllowed);
   }
@@ -13,31 +11,28 @@ Future<Response> onRequest(RequestContext context) async {
     final body = await context.request.json();
     final service = context.read<TransactionService>();
 
-    // Validasi Input
-    if (body['amount'] == null || body['bank'] == null || body['account'] == null) {
-      return Response.json(statusCode: 400, body: {'message': 'Data tidak lengkap'});
+    if (body['user_id'] == null || body['amount'] == null || body['merchant_id'] == null) {
+      return Response.json(statusCode: 400, body: {'status': 'FAILED', 'message': 'Data Transaksi Kurang Lengkap'});
     }
 
-    final userId = int.parse(body['userId'].toString());
-    final amount = double.parse(body['amount'].toString());
-    final bank = body['bank'].toString();
-    final account = body['account'].toString();
-
-    // Panggil Service
-    final result = await service.withdraw(
-      userId: userId,
-      amount: amount,
-      bankName: bank,
-      accountNumber: account,
+    // ✅ Parsing Aman (.toString() lalu .parse) mencegah error "String is not subtype of num"
+    final result = await service.pay(
+        userId: int.parse(body['user_id'].toString()),       
+        amount: double.parse(body['amount'].toString()),     
+        merchantId: int.parse(body['merchant_id'].toString()), 
+        merchantName: body['merchant_name']?.toString(),     
+        note: body['note']?.toString(),                      
+        isSplit: body['is_split'] == true, 
+        cryptoAsset: body['crypto_asset']?.toString(),
     );
 
     return Response.json(body: result);
 
   } catch (e) {
-    print("🔥 Error Withdraw: $e");
+    print("🔥 Error Pay: $e");
     return Response.json(
-      statusCode: 400, 
-      body: {'status': 'FAILED', 'message': e.toString().replaceAll('Exception: ', '')}
+      statusCode: 500, 
+      body: {'status': 'ERROR', 'message': e.toString().replaceAll('Exception: ', '')}
     );
   }
 }
