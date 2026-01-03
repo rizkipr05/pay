@@ -120,7 +120,7 @@ class TransactionService {
   }
 
   // ====================================================================
-  // 2. FUNGSI WITHDRAW (SAFE PARSING)
+  // 2. FUNGSI WITHDRAW (SAFE PARSING + SQL FIX)
   // ====================================================================
   Future<Map<String, dynamic>> withdraw({
     required int userId,
@@ -129,6 +129,8 @@ class TransactionService {
     required String accountNumber,
   }) async {
     return await _db.connection.runTx<Map<String, dynamic>>((session) async {
+      
+      // 1. Cek Saldo & Lock Row
       final walletRes = await session.execute(
         Sql.named('SELECT id, balance FROM fiat_wallets WHERE user_id = @uid FOR UPDATE'),
         parameters: {'uid': userId},
@@ -137,21 +139,25 @@ class TransactionService {
       if (walletRes.isEmpty) throw Exception("Wallet tidak ditemukan");
 
       final walletId = walletRes.first[0];
-      // 🔥 SAFE PARSING:
+      
+      // 🔥 SAFE PARSING (Sesuai Request Anda):
+      // Mengubah apapun dari DB menjadi String dulu, baru di-parse ke double
       final currentBalance = double.parse(walletRes.first[1].toString());
 
       if (currentBalance < amount) throw Exception('Saldo tidak cukup!');
 
+      // 2. UPDATE SALDO (DENGAN FIX ::numeric)
+      // Wajib pakai ::numeric agar Postgres mau mengurangi saldo
       await session.execute(
-        Sql.named('UPDATE fiat_wallets SET balance = balance - @amt WHERE id = @wid'),
+        Sql.named('UPDATE fiat_wallets SET balance = balance - @amt::numeric WHERE id = @wid'),
         parameters: {'amt': amount, 'wid': walletId},
       );
 
-      // INSERT tanpa source_type (sesuai DB)
+      // 3. INSERT HISTORY (Tanpa source_type)
       await session.execute(
         Sql.named('''
           INSERT INTO payments (user_id, amount, status, description, created_at, note)
-          VALUES (@uid, @amt, 'SUCCESS', 'WITHDRAWAL', NOW(), @nt)
+          VALUES (@uid, @amt::numeric, 'SUCCESS', 'WITHDRAWAL', NOW(), @nt)
         '''),
         parameters: {
           'uid': userId,
