@@ -14,7 +14,7 @@ class TransactionService {
   };
 
   // ====================================================================
-  // 1. FUNGSI PAY (FIX: Tanpa kolom source_type)
+  // 1. FUNGSI PAY (FIX: Tanpa kolom source_type, Support Split)
   // ====================================================================
   Future<Map<String, dynamic>> pay({
     required int userId,
@@ -57,8 +57,9 @@ class TransactionService {
           // --- Bayar Full Fiat ---
           if (currentFiat < amount) throw Exception("Saldo Kurang.");
           
+          // Gunakan ::numeric untuk keamanan kalkulasi
           await session.execute(
-            Sql.named('UPDATE fiat_wallets SET balance = balance - @amt WHERE id = @fid'), 
+            Sql.named('UPDATE fiat_wallets SET balance = balance - @amt::numeric WHERE id = @fid'), 
             parameters: {'amt': amount, 'fid': fiatId}
           );
       } else {
@@ -92,12 +93,12 @@ class TransactionService {
           // Eksekusi Potong Dua-duanya
           if (fiatToUse > 0) {
             await session.execute(
-              Sql.named('UPDATE fiat_wallets SET balance = balance - @amt WHERE id = @fid'), 
+              Sql.named('UPDATE fiat_wallets SET balance = balance - @amt::numeric WHERE id = @fid'), 
               parameters: {'amt': fiatToUse, 'fid': fiatId}
             );
           }
           await session.execute(
-            Sql.named('UPDATE crypto_wallets SET balance = balance - @amt WHERE id = @cid'), 
+            Sql.named('UPDATE crypto_wallets SET balance = balance - @amt::numeric WHERE id = @cid'), 
             parameters: {'amt': cryptoNeeded, 'cid': cryptoId}
           );
 
@@ -105,11 +106,11 @@ class TransactionService {
       }
 
       // 4. Catat History (GABUNG KE NOTE)
-      // Karena tidak ada kolom source_type, kita simpan infonya di Note
+      // Info Source digabung ke Note karena kolom source_type tidak ada
       String finalNote = (note ?? "") + " | Source: $sourceDetail";
 
       await session.execute(
-        Sql.named("INSERT INTO payments (user_id, merchant_id, amount, status, description, created_at, note) VALUES (@uid, @mid, @amt, 'SUCCESS', 'Payment', NOW(), @nt)"),
+        Sql.named("INSERT INTO payments (user_id, merchant_id, amount, status, description, created_at, note) VALUES (@uid, @mid, @amt::numeric, 'SUCCESS', 'Payment', NOW(), @nt)"),
         parameters: {'uid': userId, 'mid': merchantId, 'amt': amount, 'nt': finalNote}
       );
 
@@ -137,13 +138,14 @@ class TransactionService {
 
       final walletId = walletRes.first[0];
       final rawBal = walletRes.first[1];
-      // Parsing aman
+      // Parsing aman String/Num
       final currentBalance = (rawBal is num) ? rawBal.toDouble() : double.tryParse(rawBal.toString()) ?? 0.0;
 
       if (currentBalance < amount) throw Exception('Saldo tidak cukup!');
 
+      // Gunakan ::numeric
       await session.execute(
-        Sql.named('UPDATE fiat_wallets SET balance = balance - @amt WHERE id = @wid'),
+        Sql.named('UPDATE fiat_wallets SET balance = balance - @amt::numeric WHERE id = @wid'),
         parameters: {'amt': amount, 'wid': walletId},
       );
 
@@ -151,7 +153,7 @@ class TransactionService {
       await session.execute(
         Sql.named('''
           INSERT INTO payments (user_id, amount, status, description, created_at, note)
-          VALUES (@uid, @amt, 'SUCCESS', 'WITHDRAWAL', NOW(), @nt)
+          VALUES (@uid, @amt::numeric, 'SUCCESS', 'WITHDRAWAL', NOW(), @nt)
         '''),
         parameters: {
           'uid': userId,
@@ -189,7 +191,7 @@ class TransactionService {
 
     return result.map((row) {
       final rawAmount = row[1];
-      // Parsing aman string/num
+      // Parsing aman String/Num
       final double amount = (rawAmount is num) ? rawAmount.toDouble() : double.tryParse(rawAmount.toString()) ?? 0.0;
       final dateRaw = row[3] as DateTime;
 
@@ -201,7 +203,7 @@ class TransactionService {
         'note': row[4] ?? '-',
         'description': row[5],
         'title': (row[5] == 'WITHDRAWAL') ? 'Withdraw / Transfer' : row[6],
-        'source': 'FIAT' // Default value karena kolom source_type tidak ada
+        'source': 'FIAT' // Default value, info detail ada di Note
       };
     }).toList();
   }
