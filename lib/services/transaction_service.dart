@@ -14,7 +14,7 @@ class TransactionService {
   };
 
   // ====================================================================
-  // 1. FUNGSI PAY (UPDATED: SAFE PARSING BALANCE)
+  // 1. FUNGSI PAY (UPDATED: SAFE PARSING & SQL FIX)
   // ====================================================================
   Future<Map<String, dynamic>> pay({
     required int userId,
@@ -48,8 +48,7 @@ class TransactionService {
       if (walletRes.isEmpty) throw Exception("Wallet Fiat tidak ditemukan");
       
       final fiatId = walletRes.first[0];
-      // 🔥 PERBAIKAN DI SINI:
-      // Mengubah apapun tipe data DB (String/Num) menjadi String dulu, baru diparse ke Double.
+      // 🔥 SAFE PARSING: Ubah ke String dulu baru parse ke double
       final currentFiat = double.parse(walletRes.first[1].toString()); 
       
       String sourceDetail = "FIAT";
@@ -59,8 +58,9 @@ class TransactionService {
           // --- Bayar Full Fiat ---
           if (currentFiat < amount) throw Exception("Saldo Kurang. Saldo: ${currentFiat}, Tagihan: $amount");
           
+          // ✅ FIX: Tambahkan ::numeric agar update saldo terbaca oleh Postgres
           await session.execute(
-            Sql.named('UPDATE fiat_wallets SET balance = balance - @amt WHERE id = @fid'), 
+            Sql.named('UPDATE fiat_wallets SET balance = balance - @amt::numeric WHERE id = @fid'), 
             parameters: {'amt': amount, 'fid': fiatId}
           );
       } else {
@@ -87,20 +87,20 @@ class TransactionService {
           if (cryptoRes.isEmpty) throw Exception("Wallet $cryptoAsset kosong.");
           
           final cryptoId = cryptoRes.first[0];
-          // 🔥 PERBAIKAN DI SINI JUGA:
+          // 🔥 SAFE PARSING DI SINI JUGA
           final currentCrypto = double.parse(cryptoRes.first[1].toString());
 
           if (currentCrypto < cryptoNeeded) throw Exception("Saldo $cryptoAsset Kurang.");
 
-          // Eksekusi Potong Dua-duanya
+          // Eksekusi Potong Dua-duanya (DENGAN FIX ::numeric)
           if (fiatToUse > 0) {
             await session.execute(
-              Sql.named('UPDATE fiat_wallets SET balance = balance - @amt WHERE id = @fid'), 
+              Sql.named('UPDATE fiat_wallets SET balance = balance - @amt::numeric WHERE id = @fid'), 
               parameters: {'amt': fiatToUse, 'fid': fiatId}
             );
           }
           await session.execute(
-            Sql.named('UPDATE crypto_wallets SET balance = balance - @amt WHERE id = @cid'), 
+            Sql.named('UPDATE crypto_wallets SET balance = balance - @amt::numeric WHERE id = @cid'), 
             parameters: {'amt': cryptoNeeded, 'cid': cryptoId}
           );
 
@@ -110,8 +110,9 @@ class TransactionService {
       // 4. Catat History (Note + Source digabung)
       String finalNote = (note ?? "") + (isSplit ? " | $sourceDetail" : "");
       
+      // FIX: Gunakan ::numeric saat insert history juga agar aman
       await session.execute(
-        Sql.named("INSERT INTO payments (user_id, merchant_id, amount, status, description, created_at, note) VALUES (@uid, @mid, @amt, 'SUCCESS', 'Payment', NOW(), @nt)"),
+        Sql.named("INSERT INTO payments (user_id, merchant_id, amount, status, description, created_at, note) VALUES (@uid, @mid, @amt::numeric, 'SUCCESS', 'Payment', NOW(), @nt)"),
         parameters: {'uid': userId, 'mid': merchantId, 'amt': amount, 'nt': finalNote}
       );
 
@@ -140,8 +141,7 @@ class TransactionService {
 
       final walletId = walletRes.first[0];
       
-      // 🔥 SAFE PARSING (Sesuai Request Anda):
-      // Mengubah apapun dari DB menjadi String dulu, baru di-parse ke double
+      // 🔥 SAFE PARSING: Mengubah apapun dari DB menjadi String dulu, baru di-parse ke double
       final currentBalance = double.parse(walletRes.first[1].toString());
 
       if (currentBalance < amount) throw Exception('Saldo tidak cukup!');
@@ -153,7 +153,7 @@ class TransactionService {
         parameters: {'amt': amount, 'wid': walletId},
       );
 
-      // 3. INSERT HISTORY (Tanpa source_type)
+      // 3. INSERT HISTORY (Tanpa source_type, dengan ::numeric)
       await session.execute(
         Sql.named('''
           INSERT INTO payments (user_id, amount, status, description, created_at, note)
