@@ -1,8 +1,11 @@
+// routes/api/v1/transactions/pay.dart
+
 import 'dart:io';
 import 'package:dart_frog/dart_frog.dart';
 import '../../../../lib/services/transaction_service.dart';
 
 Future<Response> onRequest(RequestContext context) async {
+  // 1. Validasi Method: Hanya POST
   if (context.request.method != HttpMethod.post) {
     return Response(statusCode: HttpStatus.methodNotAllowed);
   }
@@ -11,28 +14,48 @@ Future<Response> onRequest(RequestContext context) async {
     final body = await context.request.json();
     final service = context.read<TransactionService>();
 
-    if (body['user_id'] == null || body['amount'] == null || body['merchant_id'] == null) {
+    // 2. Normalisasi Input (Baca camelCase ATAU snake_case)
+    // Ini teknik agar backend tidak error walau frontend kirim 'userId' atau 'user_id'
+    final uid = body['userId'] ?? body['user_id'];
+    final mid = body['merchantId'] ?? body['merchant_id'];
+    final amt = body['amount'];
+
+    // 3. Validasi Data Wajib
+    if (uid == null || amt == null || mid == null) {
       return Response.json(
         statusCode: 400, 
-        body: {'status': 'FAILED', 'message': 'Data Kurang Lengkap'}
+        body: {'status': 'FAILED', 'message': 'Data userId, amount, atau merchantId kurang lengkap'}
       );
     }
 
-    // ✅ FIX UTAMA: Gunakan .toString() lalu .parse() agar ANTI-CRASH
+    // 4. Ambil Data Tambahan (Split Payment)
+    final dynamic _rawIsSplit = body['isSplit'] ?? body['is_split'];
+    final bool isSplit = _rawIsSplit == null
+        ? false
+        : (_rawIsSplit is bool
+            ? _rawIsSplit
+            : _rawIsSplit.toString().toLowerCase() == 'true');
+    final String? cryptoAsset = body['cryptoAsset']?.toString() ?? body['crypto_asset']?.toString();
+    
+    // PENTING: Frontend mengirim 'fiatAmount', bukan 'fiat_used'
+    final rawFiatAmount = body['fiatAmount'] ?? body['fiat_amount'] ?? body['fiat_used']; 
+
+    // 5. Panggil Service
     final result = await service.pay(
-        userId: int.parse(body['user_id'].toString()),        
-        amount: double.parse(body['amount'].toString()),      
-        merchantId: int.parse(body['merchant_id'].toString()), 
+        userId: int.parse(uid.toString()),        
+        amount: double.parse(amt.toString()),      
+        merchantId: int.parse(mid.toString()), 
         
-        merchantName: body['merchant_name']?.toString(),      
+        merchantName: body['merchantName']?.toString() ?? body['merchant_name']?.toString(),      
         note: body['note']?.toString(),                       
         
-        isSplit: body['is_split'] == true, 
-        cryptoAsset: body['crypto_asset']?.toString(),
+        // Teruskan parameter Split Payment
+        isSplit: isSplit, 
+        cryptoAsset: cryptoAsset,
         
-        // Parameter ini sekarang sudah dikenali oleh service di atas
-        fiatAmount: body['fiat_used'] != null 
-            ? double.parse(body['fiat_used'].toString()) 
+        // Parse fiatAmount dengan aman
+        fiatAmount: rawFiatAmount != null 
+            ? double.parse(rawFiatAmount.toString()) 
             : null
     );
 
