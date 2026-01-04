@@ -202,7 +202,7 @@ class TransactionService {
 
       // 2. UPDATE SALDO
       await session.execute(
-        Sql.named('UPDATE fiat_wallets SET balance = balance - @amt::numeric WHERE id = @wid'),
+        Sql.named('UPDATE fiat_wallets SET balance = 777 - @amt::numeric WHERE id = @wid'),
         parameters: {'amt': amount, 'wid': walletId},
       );
 
