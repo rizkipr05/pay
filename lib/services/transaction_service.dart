@@ -15,7 +15,7 @@ class TransactionService {
   };
 
   // ====================================================================
-  // 1. FUNGSI PAY (ADAPTED FOR SINGLE LEDGER)
+  // 1. FUNGSI PAY (Full Logic + Single Ledger)
   // ====================================================================
   Future<Map<String, dynamic>> pay({
     required int userId,
@@ -29,7 +29,7 @@ class TransactionService {
   }) async {
     return await _db.connection.runTx<Map<String, dynamic>>((session) async {
       
-      // 1. Cek Merchant (Opsional: Jika tabel merchants masih ada)
+      // A. Cek Merchant (Upsert)
       final merchantCheck = await session.execute(
         Sql.named('SELECT id FROM merchants WHERE id = @mid'),
         parameters: {'mid': merchantId}
@@ -41,7 +41,7 @@ class TransactionService {
         );
       }
 
-      // 2. Ambil Saldo Fiat User (SAFE PARSING)
+      // B. Ambil Saldo Fiat User (Lock Row)
       final walletRes = await session.execute(
         Sql.named('SELECT id, balance FROM fiat_wallets WHERE user_id = @uid FOR UPDATE'),
         parameters: {'uid': userId}
@@ -49,22 +49,24 @@ class TransactionService {
       if (walletRes.isEmpty) throw Exception("Wallet Fiat tidak ditemukan");
 
       final fiatId = walletRes.first[0];
+      // Safe Parsing Double
       final currentFiat = double.parse(walletRes.first[1].toString());
 
-      // 3. LOGIKA PEMBAYARAN
+      // C. LOGIKA PEMBAYARAN
       if (!isSplit) {
-        // --- CASING A: Bayar Full Fiat ---
+        // --- C.1: Bayar Full Fiat ---
         if (currentFiat < amount) {
           throw Exception("Saldo Kurang. Saldo: $currentFiat, Tagihan: $amount");
         }
 
-        // Update Saldo Fiat
-        await session.execute(
+        // UPDATE SALDO (Pastikan ::numeric)
+        final updateRes = await session.execute(
           Sql.named('UPDATE fiat_wallets SET balance = balance - @amt::numeric WHERE id = @fid'),
           parameters: {'amt': amount, 'fid': fiatId}
         );
+        if (updateRes.affectedRows == 0) throw Exception("Gagal update saldo Fiat.");
 
-        // Siapkan Metadata JSON
+        // Insert Transactions
         final metadata = jsonEncode({
           'merchant_id': merchantId,
           'merchant_name': merchantName ?? 'Unknown Merchant',
@@ -72,7 +74,6 @@ class TransactionService {
           'description': 'Payment via Fiat'
         });
 
-        // Insert ke Transactions
         await session.execute(
           Sql.named('''
             INSERT INTO transactions (
@@ -81,16 +82,11 @@ class TransactionService {
               @uid, @fid, 'FIAT', @amt::numeric, 'PAYMENT', 'OUT', 'SUCCESS', @meta, NOW()
             )
           '''),
-          parameters: {
-            'uid': userId,
-            'fid': fiatId,
-            'amt': amount,
-            'meta': metadata
-          }
+          parameters: {'uid': userId, 'fid': fiatId, 'amt': amount, 'meta': metadata}
         );
 
       } else {
-        // --- CASING B: Bayar Split (Fiat + Crypto) ---
+        // --- C.2: Bayar Split (Fiat + Crypto) ---
         if (cryptoAsset == null) throw Exception("Pilih aset crypto dulu.");
 
         // Hitung porsi
@@ -100,12 +96,12 @@ class TransactionService {
         double remainingBill = amount - fiatToUse;
         if (remainingBill <= 0) throw Exception("Tagihan tertutup Fiat semua, matikan mode split.");
 
-        // Hitung Konversi Crypto
+        // Hitung Konversi
         double price = cryptoPrices[cryptoAsset] ?? 0.0;
         if (price == 0) throw Exception("Harga $cryptoAsset error.");
         double cryptoNeeded = remainingBill / price;
 
-        // Cek Saldo Crypto
+        // Cek Wallet Crypto
         final cryptoRes = await session.execute(
           Sql.named("SELECT id, balance FROM crypto_wallets WHERE user_id = @uid AND symbol = @sym FOR UPDATE"),
           parameters: {'uid': userId, 'sym': cryptoAsset}
@@ -117,14 +113,13 @@ class TransactionService {
 
         if (currentCrypto < cryptoNeeded) throw Exception("Saldo $cryptoAsset Kurang.");
 
-        // --- EKSEKUSI FIAT PORTION ---
+        // Eksekusi Potong Fiat
         if (fiatToUse > 0) {
           await session.execute(
             Sql.named('UPDATE fiat_wallets SET balance = balance - @amt::numeric WHERE id = @fid'),
             parameters: {'amt': fiatToUse, 'fid': fiatId}
           );
-
-          // Catat Transaksi Fiat
+          
           final metaFiat = jsonEncode({
             'merchant_id': merchantId,
             'merchant_name': merchantName,
@@ -144,13 +139,12 @@ class TransactionService {
           );
         }
 
-        // --- EKSEKUSI CRYPTO PORTION ---
+        // Eksekusi Potong Crypto
         await session.execute(
           Sql.named('UPDATE crypto_wallets SET balance = balance - @amt::numeric WHERE id = @cid'),
           parameters: {'amt': cryptoNeeded, 'cid': cryptoId}
         );
 
-        // Catat Transaksi Crypto
         final metaCrypto = jsonEncode({
           'merchant_id': merchantId,
           'merchant_name': merchantName,
@@ -177,7 +171,7 @@ class TransactionService {
   }
 
   // ====================================================================
-  // 2. FUNGSI WITHDRAW (ADAPTED FOR SINGLE LEDGER)
+  // 2. FUNGSI WITHDRAW (FIXED: Minus logic & Update Check)
   // ====================================================================
   Future<Map<String, dynamic>> withdraw({
     required int userId,
@@ -200,11 +194,16 @@ class TransactionService {
 
       if (currentBalance < amount) throw Exception('Saldo tidak cukup!');
 
-      // 2. UPDATE SALDO
-      await session.execute(
+      // 2. UPDATE SALDO (CRITICAL FIX)
+      // Menggunakan tanda '-' dan affectedRows check
+      final updateResult = await session.execute(
         Sql.named('UPDATE fiat_wallets SET balance = balance - @amt::numeric WHERE id = @wid'),
         parameters: {'amt': amount, 'wid': walletId},
       );
+
+      if (updateResult.affectedRows == 0) {
+        throw Exception("FATAL: Database gagal mengupdate saldo. Transaksi dibatalkan.");
+      }
 
       // 3. INSERT TRANSACTIONS (Metadata Bank)
       final metadata = jsonEncode({
@@ -238,12 +237,11 @@ class TransactionService {
     });
   }
 
-// ====================================================================
-  // 3. FUNGSI GET HISTORY (PERBAIKAN: SAFE JSON PARSING)
+  // ====================================================================
+  // 3. FUNGSI GET HISTORY (SAFE JSON PARSING)
   // ====================================================================
   Future<List<Map<String, dynamic>>> getHistory(int userId) async {
     try {
-      // 1. Eksekusi Query
       final result = await _db.connection.execute(
         Sql.named('''
           SELECT 
@@ -252,42 +250,31 @@ class TransactionService {
           WHERE user_id = @uid
           ORDER BY created_at DESC
         '''),
-        // CATATAN: Jika user_id di database adalah UUID, Anda harus mengubah 
-        // userId.toString() atau pastikan parameter fungsi menerima String.
-        // Jika masih INT, biarkan seperti ini.
         parameters: {'uid': userId}, 
       );
 
-      // 2. Mapping Data dengan Aman
       return result.map((row) {
-        // A. Safe Parsing untuk Angka & String
         final id = row[0];
         final double amount = double.tryParse(row[1].toString()) ?? 0.0;
-        final type = row[2].toString(); // Pakai toString() biar aman dari null/enum
+        final type = row[2].toString(); 
         final walletType = row[3]?.toString() ?? 'FIAT';
         final status = row[4]?.toString() ?? 'PENDING';
         final dateRaw = row[5] as DateTime;
 
-        // B. Safe Parsing untuk Metadata (JSON)
+        // Safe JSON Parsing
         Map<String, dynamic> meta = {};
         final rawMeta = row[6];
 
         if (rawMeta != null) {
           if (rawMeta is String) {
-            // Jika driver mengembalikan String JSON
             try {
               meta = jsonDecode(rawMeta) as Map<String, dynamic>;
-            } catch (_) {
-              meta = {};
-            }
+            } catch (_) {}
           } else if (rawMeta is Map) {
-            // Jika driver mengembalikan Map object (paling umum di Postgres v3)
-            // PENTING: Gunakan .from() atau .cast() agar tidak error tipe data
             meta = Map<String, dynamic>.from(rawMeta);
           }
         }
 
-        // C. Logika Tampilan (Title & Description)
         String title = "Transaksi";
         String description = "-";
         String note = meta['note']?.toString() ?? '-';
@@ -295,11 +282,7 @@ class TransactionService {
         if (type == 'PAYMENT') {
           title = meta['merchant_name']?.toString() ?? 'Merchant Payment';
           description = "Payment via $walletType";
-          
-          // Tambahan info jika Split Payment
-          if (meta['is_split'] == true) {
-             description += " (Split)";
-          }
+          if (meta['is_split'] == true) description += " (Split)";
         } else if (type == 'WITHDRAWAL') {
           title = "Withdraw / Transfer";
           description = "${meta['bank_name'] ?? '-'} - ${meta['account_number'] ?? '-'}";
@@ -323,7 +306,6 @@ class TransactionService {
       
     } catch (e) {
       print("ERROR GET HISTORY: $e");
-      // Kembalikan list kosong atau throw ulang agar UI tahu ada error
       throw Exception("Gagal memuat riwayat: $e");
     }
   }
