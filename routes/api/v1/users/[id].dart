@@ -5,7 +5,7 @@ import 'package:postgres/postgres.dart';
 import '../../../../lib/database/postgres_client.dart';
 
 Future<Response> onRequest(RequestContext context, String id) async {
-  // Hanya boleh GET
+  // 1. Validasi Method: Hanya boleh GET
   if (context.request.method != HttpMethod.get) {
     return Response(statusCode: HttpStatus.methodNotAllowed);
   }
@@ -13,19 +13,23 @@ Future<Response> onRequest(RequestContext context, String id) async {
   try {
     final db = context.read<PostgresClient>();
     
+    // 2. Validasi ID User
     final userId = int.tryParse(id);
     if (userId == null) {
       return Response.json(statusCode: 400, body: {'message': 'ID User harus angka'});
     }
 
-    // --- PERBAIKAN QUERY DISINI ---
-    // 1. Ganti 'u.full_name' jadi 'u.username'
-    // 2. JOIN dengan fiat_wallets (sekarang tabelnya sudah ada!)
+    // 3. QUERY SAKTI (User + Fiat + Crypto BTC)
+    // Kita gunakan LEFT JOIN agar jika wallet belum ada, user tetap ketemu (nilainya null)
     final result = await db.connection.execute(
       Sql.named('''
-        SELECT u.username, w.balance 
+        SELECT 
+            u.username, 
+            COALESCE(f.balance, 0) as fiat_balance,
+            COALESCE(c.balance, 0) as btc_balance
         FROM users u
-        LEFT JOIN fiat_wallets w ON u.id = w.user_id
+        LEFT JOIN fiat_wallets f ON u.id = f.user_id
+        LEFT JOIN crypto_wallets c ON u.id = c.user_id AND c.symbol = 'BTC'
         WHERE u.id = @uid
       '''),
       parameters: {'uid': userId},
@@ -37,19 +41,30 @@ Future<Response> onRequest(RequestContext context, String id) async {
 
     final row = result.first;
     
-    // Konversi saldo aman (Handle jika null)
-    final rawBalance = row[1];
-    final double balance = (rawBalance is num) 
-        ? rawBalance.toDouble() 
-        : double.tryParse(rawBalance?.toString() ?? '0') ?? 0.0;
+    // 4. Safe Parsing (Mengamankan Tipe Data Angka)
+    // Ambil nama (username)
+    final name = row[0]?.toString() ?? 'User';
 
-    // --- RETURN DATA ---
+    // Ambil Saldo Fiat (Rupiah)
+    final rawFiat = row[1];
+    final double balance = (rawFiat is num) 
+        ? rawFiat.toDouble() 
+        : double.tryParse(rawFiat?.toString() ?? '0') ?? 0.0;
+
+    // Ambil Saldo BTC (Kripto)
+    final rawBtc = row[2];
+    final double btcBalance = (rawBtc is num) 
+        ? rawBtc.toDouble() 
+        : double.tryParse(rawBtc?.toString() ?? '0') ?? 0.0;
+
+    // 5. RETURN DATA SESUAI REQUEST FRONTEND
     return Response.json(body: {
       'status': 'SUCCESS',
       'data': {
         'id': userId,
-        'name': row[0], // Ini mengambil kolom 'username'
-        'balance': balance,
+        'name': name,
+        'balance': balance,      // Saldo Rupiah
+        'btc_balance': btcBalance // Saldo Bitcoin (Wajib ada untuk fitur Exchange)
       }
     });
 
