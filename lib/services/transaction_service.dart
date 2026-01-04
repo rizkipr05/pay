@@ -239,70 +239,114 @@ class TransactionService {
   }
 
 // ====================================================================
-  // 3. FUNGSI GET HISTORY (PERBAIKAN: SAFE JSON PARSING)
+  // 3. FUNGSI GET HISTORY (HYBRID: Transactions + Old Payments + Old Withdrawals)
   // ====================================================================
   Future<List<Map<String, dynamic>>> getHistory(int userId) async {
     try {
-      // 1. Eksekusi Query
+      // Kita gunakan UNION ALL untuk menggabungkan 3 sumber data:
+      // 1. Transactions (Tabel Baru)
+      // 2. Payments (Tabel Lama)
+      // 3. Withdrawals (Tabel Lama - Jika ada)
+      
+      final sql = '''
+        SELECT * FROM (
+            -- 1. DATA DARI TABEL BARU (TRANSACTIONS)
+            SELECT 
+                id::text, 
+                amount, 
+                type, 
+                wallet_type, 
+                status, 
+                created_at, 
+                metadata
+            FROM transactions 
+            WHERE user_id = @uid
+
+            UNION ALL
+
+            -- 2. DATA LAMA DARI TABEL PAYMENTS (Kita format agar mirip tabel baru)
+            SELECT 
+                id::text, 
+                amount, 
+                'PAYMENT' as type, 
+                'FIAT' as wallet_type, 
+                status, 
+                created_at, 
+                -- Kita buat JSON palsu dari kolom deskripsi lama agar kode tidak error
+                json_build_object(
+                    'merchant_name', description, 
+                    'note', note,
+                    'is_legacy', true
+                ) as metadata
+            FROM payments 
+            WHERE user_id = @uid
+
+            UNION ALL
+
+            -- 3. DATA LAMA DARI TABEL WITHDRAWALS (Jika tabel ini masih ada datanya)
+            SELECT 
+                id::text, 
+                amount, 
+                'WITHDRAWAL' as type, 
+                'FIAT' as wallet_type, 
+                status, 
+                created_at, 
+                json_build_object(
+                    'bank_name', 'Bank Lain', -- Atau ambil dari kolom jika ada
+                    'account_number', '-',
+                    'note', 'Legacy Withdrawal',
+                    'is_legacy', true
+                ) as metadata
+            FROM withdrawals 
+            WHERE user_id = @uid
+        ) as combined_history
+        ORDER BY created_at DESC;
+      ''';
+
       final result = await _db.connection.execute(
-        Sql.named('''
-          SELECT 
-            id, amount, type, wallet_type, status, created_at, metadata
-          FROM transactions
-          WHERE user_id = @uid
-          ORDER BY created_at DESC
-        '''),
-        // CATATAN: Jika user_id di database adalah UUID, Anda harus mengubah 
-        // userId.toString() atau pastikan parameter fungsi menerima String.
-        // Jika masih INT, biarkan seperti ini.
+        Sql.named(sql),
         parameters: {'uid': userId}, 
       );
 
-      // 2. Mapping Data dengan Aman
       return result.map((row) {
-        // A. Safe Parsing untuk Angka & String
-        final id = row[0];
+        final id = row[0].toString();
         final double amount = double.tryParse(row[1].toString()) ?? 0.0;
-        final type = row[2].toString(); // Pakai toString() biar aman dari null/enum
+        final type = row[2].toString(); 
         final walletType = row[3]?.toString() ?? 'FIAT';
         final status = row[4]?.toString() ?? 'PENDING';
         final dateRaw = row[5] as DateTime;
 
-        // B. Safe Parsing untuk Metadata (JSON)
+        // Safe JSON Parsing
         Map<String, dynamic> meta = {};
         final rawMeta = row[6];
 
         if (rawMeta != null) {
           if (rawMeta is String) {
-            // Jika driver mengembalikan String JSON
             try {
               meta = jsonDecode(rawMeta) as Map<String, dynamic>;
-            } catch (_) {
-              meta = {};
-            }
+            } catch (_) {}
           } else if (rawMeta is Map) {
-            // Jika driver mengembalikan Map object (paling umum di Postgres v3)
-            // PENTING: Gunakan .from() atau .cast() agar tidak error tipe data
             meta = Map<String, dynamic>.from(rawMeta);
           }
         }
 
-        // C. Logika Tampilan (Title & Description)
         String title = "Transaksi";
         String description = "-";
         String note = meta['note']?.toString() ?? '-';
 
         if (type == 'PAYMENT') {
+          // Jika data lama, ambil dari metadata buatan kita tadi
           title = meta['merchant_name']?.toString() ?? 'Merchant Payment';
           description = "Payment via $walletType";
-          
-          // Tambahan info jika Split Payment
-          if (meta['is_split'] == true) {
-             description += " (Split)";
-          }
+          if (meta['is_split'] == true) description += " (Split)";
         } else if (type == 'WITHDRAWAL') {
           title = "Withdraw / Transfer";
-          description = "${meta['bank_name'] ?? '-'} - ${meta['account_number'] ?? '-'}";
+          // Cek apakah ini data lama atau baru
+          if (meta['is_legacy'] == true) {
+             description = "Riwayat Lama";
+          } else {
+             description = "${meta['bank_name'] ?? '-'} - ${meta['account_number'] ?? '-'}";
+          }
         } else if (type == 'TOPUP') {
           title = "Top Up";
           description = meta['provider']?.toString() ?? 'System';
@@ -323,7 +367,7 @@ class TransactionService {
       
     } catch (e) {
       print("ERROR GET HISTORY: $e");
-      // Kembalikan list kosong atau throw ulang agar UI tahu ada error
+      // Jika error karena tabel withdrawals sudah dihapus, hapus bagian UNION withdrawals
       throw Exception("Gagal memuat riwayat: $e");
     }
   }
