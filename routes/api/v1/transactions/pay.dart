@@ -1,4 +1,4 @@
-// routes/api/v1/transactions/pay.dart
+// Lokasi: routes/api/v1/transactions/pay.dart
 
 import 'dart:io';
 import 'package:dart_frog/dart_frog.dart';
@@ -14,13 +14,15 @@ Future<Response> onRequest(RequestContext context) async {
     final body = await context.request.json();
     final service = context.read<TransactionService>();
 
-    // 2. Normalisasi Input (Baca camelCase ATAU snake_case)
-    // Ini teknik agar backend tidak error walau frontend kirim 'userId' atau 'user_id'
+    // ===============================================================
+    // 2. SMART PARSING (SOLUSI ERROR SALDO KURANG)
+    // ===============================================================
+    
+    // A. Baca Data Wajib (Support camelCase dari Flutter & snake_case)
     final uid = body['userId'] ?? body['user_id'];
     final mid = body['merchantId'] ?? body['merchant_id'];
     final amt = body['amount'];
 
-    // 3. Validasi Data Wajib
     if (uid == null || amt == null || mid == null) {
       return Response.json(
         statusCode: 400, 
@@ -28,19 +30,30 @@ Future<Response> onRequest(RequestContext context) async {
       );
     }
 
-    // 4. Ambil Data Tambahan (Split Payment)
-    final dynamic _rawIsSplit = body['isSplit'] ?? body['is_split'];
-    final bool isSplit = _rawIsSplit == null
-        ? false
-        : (_rawIsSplit is bool
-            ? _rawIsSplit
-            : _rawIsSplit.toString().toLowerCase() == 'true');
-    final String? cryptoAsset = body['cryptoAsset']?.toString() ?? body['crypto_asset']?.toString();
-    
-    // PENTING: Frontend mengirim 'fiatAmount', bukan 'fiat_used'
-    final rawFiatAmount = body['fiatAmount'] ?? body['fiat_amount'] ?? body['fiat_used']; 
+    // B. Baca Data Split Payment (KUNCI UTAMA)
+    // Cek key 'isSplit' (Flutter) atau 'is_split' (Legacy)
+    bool isSplit = false;
+    if (body['isSplit'] == true || body['is_split'] == true || body['isSplit'] == 'true') {
+      isSplit = true;
+    }
 
-    // 5. Panggil Service
+    // Cek key 'cryptoAsset'
+    final cryptoAsset = body['cryptoAsset'] ?? body['crypto_asset'];
+
+    // Cek key 'fiatAmount' (Flutter) atau 'fiat_used' (Legacy)
+    // Ini adalah jumlah Rupiah yang mau ditarik dari Crypto
+    double? fiatToConvert;
+    final rawFiat = body['fiatAmount'] ?? body['fiat_amount'] ?? body['fiat_used'];
+    if (rawFiat != null) {
+      fiatToConvert = double.parse(rawFiat.toString());
+    }
+
+    // DEBUGGING: Cek di terminal apakah isSplit terbaca true?
+    print("DEBUG PAY ROUTE: UID=$uid, Amount=$amt, isSplit=$isSplit, Asset=$cryptoAsset, Convert=$fiatToConvert");
+
+    // ===============================================================
+    // 3. PANGGIL SERVICE
+    // ===============================================================
     final result = await service.pay(
         userId: int.parse(uid.toString()),        
         amount: double.parse(amt.toString()),      
@@ -49,14 +62,10 @@ Future<Response> onRequest(RequestContext context) async {
         merchantName: body['merchantName']?.toString() ?? body['merchant_name']?.toString(),      
         note: body['note']?.toString(),                       
         
-        // Teruskan parameter Split Payment
+        // Parameter Split Payment yang sudah dibersihkan
         isSplit: isSplit, 
-        cryptoAsset: cryptoAsset,
-        
-        // Parse fiatAmount dengan aman
-        fiatAmount: rawFiatAmount != null 
-            ? double.parse(rawFiatAmount.toString()) 
-            : null
+        cryptoAsset: cryptoAsset?.toString(),
+        fiatAmount: fiatToConvert
     );
 
     return Response.json(body: result);
