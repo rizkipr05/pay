@@ -7,15 +7,15 @@ class TransactionService {
 
   TransactionService(this._db);
 
-  // HARGA DUMMY
+  // HARGA DUMMY (Nanti bisa diganti API Realtime)
   final Map<String, double> cryptoPrices = {
     'BTC': 1500000000.0,
     'ETH': 40000000.0,
     'SOL': 500000.0,
   };
 
-// ====================================================================
-  // 1. FUNGSI PAY (FINAL LOGIC: ATOMIC TRANSACTION)
+  // ====================================================================
+  // 1. FUNGSI PAY (SMART AUTO-CALCULATE LOGIC)
   // ====================================================================
   Future<Map<String, dynamic>> pay({
     required int userId,
@@ -23,14 +23,14 @@ class TransactionService {
     required int merchantId,
     String? merchantName,
     String? note,
-    bool isSplit = false,
-    String? cryptoAsset,
-    double? fiatAmount,            // Nominal User ingin Jual (Rp 150.000)
+    bool isSplit = false,          // Sinyal Auto Convert
+    String? cryptoAsset,           // Aset yang mau dijual (BTC)
+    double? fiatAmount,            // (Opsional) Nominal Rupiah dari Frontend
   }) async {
     // START TRANSACTION (ACID)
     return await _db.connection.runTx<Map<String, dynamic>>((session) async {
       
-      // 1. Validasi & Lock User Fiat Wallet (PENTING: Lock row agar tidak ada race condition)
+      // 1. Validasi & Lock User Fiat Wallet
       final fiatRes = await session.execute(
         Sql.named('SELECT id, balance FROM fiat_wallets WHERE user_id = @uid FOR UPDATE'),
         parameters: {'uid': userId}
@@ -38,72 +38,90 @@ class TransactionService {
       if (fiatRes.isEmpty) throw Exception("Wallet Fiat tidak ditemukan");
 
       final fiatId = fiatRes.first[0];
+      // Simpan saldo awal di variabel lokal
       double currentFiat = double.parse(fiatRes.first[1].toString());
 
-      // 2. LOGIC KONVERSI (Jual Crypto dulu jika mode Split/Auto)
-      //    Skenario: User pilih jual Rp 150.000 (fiatAmount)
-      if (isSplit && cryptoAsset != null && fiatAmount != null && fiatAmount > 0) {
-        
-        // A. Ambil Harga & Cek Wallet Crypto
-        double price = cryptoPrices[cryptoAsset] ?? 0.0;
-        if (price == 0) throw Exception("Harga $cryptoAsset error.");
-        
-        // Hitung butuh berapa koin? (Rp 150.000 / Harga)
-        double cryptoToDeduct = fiatAmount / price;
+      // ===============================================================
+      // 2. LOGIC KONVERSI PINTAR (AUTO CALCULATE DEFICIT)
+      // ===============================================================
+      
+      // Hitung Kekurangan: Tagihan - SaldoSekarang
+      // Contoh: 100.000 - 0 = 100.000 (Defisit)
+      double deficit = amount - currentFiat;
 
-        // Lock Crypto Wallet
-        final cryptoRes = await session.execute(
-          Sql.named("SELECT id, balance FROM crypto_wallets WHERE user_id = @uid AND symbol = @sym FOR UPDATE"),
-          parameters: {'uid': userId, 'sym': cryptoAsset}
-        );
-        if (cryptoRes.isEmpty) throw Exception("Wallet $cryptoAsset kosong.");
+      // Logic Baru:
+      // Jalan jika Mode Split ON, Ada Aset Crypto, DAN (Ada Defisit ATAU Frontend minta convert manual)
+      if (isSplit && cryptoAsset != null && (deficit > 0 || (fiatAmount != null && fiatAmount > 0))) {
         
-        final cryptoId = cryptoRes.first[0];
-        final currentCrypto = double.parse(cryptoRes.first[1].toString());
+        // Tentukan berapa yang harus diconvert
+        // Prioritas: Gunakan hitungan Defisit agar pas.
+        // Jika deficit > 0, kita pakai deficit. Jika tidak, pakai input frontend.
+        double amountToConvert = deficit > 0 ? deficit : (fiatAmount ?? 0.0);
 
-        // Cek Saldo Koin
-        if (currentCrypto < cryptoToDeduct) {
-          throw Exception("Saldo $cryptoAsset Kurang. Butuh: $cryptoToDeduct");
+        if (amountToConvert > 0) {
+            // A. Ambil Harga & Validasi Aset
+            double price = cryptoPrices[cryptoAsset.toUpperCase()] ?? 0.0;
+            if (price == 0) throw Exception("Harga $cryptoAsset error.");
+            
+            // Hitung butuh berapa koin? (Rupiah / Harga)
+            double cryptoToDeduct = amountToConvert / price;
+
+            // B. Lock Crypto Wallet User
+            final cryptoRes = await session.execute(
+              Sql.named("SELECT id, balance FROM crypto_wallets WHERE user_id = @uid AND symbol = @sym FOR UPDATE"),
+              parameters: {'uid': userId, 'sym': cryptoAsset}
+            );
+            if (cryptoRes.isEmpty) throw Exception("Wallet $cryptoAsset kosong.");
+            
+            final cryptoId = cryptoRes.first[0];
+            final currentCrypto = double.parse(cryptoRes.first[1].toString());
+
+            // Cek Saldo Koin
+            if (currentCrypto < cryptoToDeduct) {
+              throw Exception("Saldo $cryptoAsset Kurang. Butuh: $cryptoToDeduct $cryptoAsset");
+            }
+
+            // C. EKSEKUSI JUAL CRYPTO (Potong Koin)
+            await session.execute(
+              Sql.named('UPDATE crypto_wallets SET balance = balance - @amt::numeric WHERE id = @cid'),
+              parameters: {'amt': cryptoToDeduct, 'cid': cryptoId}
+            );
+
+            // D. EKSEKUSI TAMBAH FIAT (Topup Virtual)
+            await session.execute(
+              Sql.named('UPDATE fiat_wallets SET balance = balance + @amt::numeric WHERE id = @fid'),
+              parameters: {'amt': amountToConvert, 'fid': fiatId}
+            );
+
+            // E. UPDATE VARIABEL LOKAL
+            // Saldo Variable diupdate: 0 + 100.000 = 100.000
+            currentFiat += amountToConvert; 
+
+            // F. Catat Log Konversi (IN)
+            final metaConvert = jsonEncode({
+              'pair': '$cryptoAsset/IDR',
+              'rate': price,
+              'action': 'AUTO_CONVERT',
+              'description': 'Auto convert $amountToConvert IDR'
+            });
+            await session.execute(
+              Sql.named('''
+                INSERT INTO transactions (
+                  user_id, wallet_id, wallet_type, amount, type, flow, status, metadata, created_at
+                ) VALUES (
+                  @uid, @fid, 'FIAT', @amt::numeric, 'EXCHANGE', 'IN', 'SUCCESS', @meta, NOW()
+                )
+              '''),
+              parameters: {'uid': userId, 'fid': fiatId, 'amt': amountToConvert, 'meta': metaConvert}
+            );
         }
-
-        // B. EKSEKUSI JUAL CRYPTO (Potong Koin)
-        await session.execute(
-          Sql.named('UPDATE crypto_wallets SET balance = balance - @amt::numeric WHERE id = @cid'),
-          parameters: {'amt': cryptoToDeduct, 'cid': cryptoId}
-        );
-
-        // C. EKSEKUSI TAMBAH FIAT (Topup Virtual)
-        // Update di Database
-        await session.execute(
-          Sql.named('UPDATE fiat_wallets SET balance = balance + @amt::numeric WHERE id = @fid'),
-          parameters: {'amt': fiatAmount, 'fid': fiatId}
-        );
-
-        // Update Variabel Lokal (PENTING! Agar logic pembayaran di bawah pakai saldo baru)
-        currentFiat += fiatAmount; // Saldo skrg jadi: Awal + 150.000
-
-        // D. Catat Log Konversi (IN)
-        final metaConvert = jsonEncode({
-          'pair': '$cryptoAsset/IDR',
-          'rate': price,
-          'action': 'AUTO_CONVERT',
-          'description': 'Auto convert for payment'
-        });
-        await session.execute(
-          Sql.named('''
-            INSERT INTO transactions (
-              user_id, wallet_id, wallet_type, amount, type, flow, status, metadata, created_at
-            ) VALUES (
-              @uid, @fid, 'FIAT', @amt::numeric, 'EXCHANGE', 'IN', 'SUCCESS', @meta, NOW()
-            )
-          '''),
-          parameters: {'uid': userId, 'fid': fiatId, 'amt': fiatAmount, 'meta': metaConvert}
-        );
       }
 
-      // 3. LOGIC PEMBAYARAN (Bayar Tagihan Rp 100.000)
-      //    Sekarang currentFiat sudah termasuk hasil jual crypto tadi.
+      // ===============================================================
+      // 3. LOGIC PEMBAYARAN (Bayar Tagihan)
+      // ===============================================================
       
+      // Cek Saldo Total (Harusnya sekarang sudah cukup)
       if (currentFiat < amount) {
         throw Exception("Saldo Kurang. Total Saldo: $currentFiat, Tagihan: $amount");
       }
@@ -114,7 +132,7 @@ class TransactionService {
         parameters: {'amt': amount, 'fid': fiatId}
       );
 
-      // B. Update Saldo Merchant (Upsert logic sederhana)
+      // B. Upsert Merchant
       final merchantCheck = await session.execute(
         Sql.named('SELECT id FROM merchants WHERE id = @mid'),
         parameters: {'mid': merchantId}
@@ -125,7 +143,6 @@ class TransactionService {
           parameters: {'mid': merchantId, 'name': merchantName ?? 'Merchant', 'city': 'Unknown'}
         );
       }
-      // (Opsional: Tambah saldo merchant di tabel merchants jika ada kolom balance)
 
       // C. Catat Log Pembayaran (OUT)
       final metaPayment = jsonEncode({
@@ -146,21 +163,21 @@ class TransactionService {
         parameters: {'uid': userId, 'fid': fiatId, 'amt': amount, 'meta': metaPayment}
       );
 
-      // 4. Return Data Lengkap (Sesuai Checklist)
+      // 4. Return Data Sukses
       return {
         'status': 'SUCCESS',
         'message': 'Payment Berhasil',
         'data': {
             'transaction_ref': "TRX-${DateTime.now().millisecondsSinceEpoch}",
             'amount_paid': amount,
-            'remaining_fiat_balance': currentFiat - amount // Saldo Akhir (Sisa 50.000)
+            'remaining_fiat_balance': currentFiat - amount
         }
       };
     });
   }
 
   // ====================================================================
-  // 2. FUNGSI WITHDRAW (ADAPTED FOR SINGLE LEDGER)
+  // 2. FUNGSI WITHDRAW
   // ====================================================================
   Future<Map<String, dynamic>> withdraw({
     required int userId,
@@ -169,26 +186,22 @@ class TransactionService {
     required String accountNumber,
   }) async {
     return await _db.connection.runTx<Map<String, dynamic>>((session) async {
-      
       final walletRes = await session.execute(
         Sql.named('SELECT id, balance FROM fiat_wallets WHERE user_id = @uid FOR UPDATE'),
         parameters: {'uid': userId},
       );
 
       if (walletRes.isEmpty) throw Exception("Wallet tidak ditemukan");
-
       final walletId = walletRes.first[0];
       final currentBalance = double.parse(walletRes.first[1].toString());
 
       if (currentBalance < amount) throw Exception('Saldo tidak cukup!');
 
-      // UPDATE SALDO
       await session.execute(
         Sql.named('UPDATE fiat_wallets SET balance = balance - @amt::numeric WHERE id = @wid'),
         parameters: {'amt': amount, 'wid': walletId},
       );
 
-      // INSERT TRANSACTIONS
       final metadata = jsonEncode({
         'bank_name': bankName,
         'account_number': accountNumber,
@@ -203,12 +216,7 @@ class TransactionService {
             @uid, @wid, 'FIAT', @amt::numeric, 'WITHDRAWAL', 'OUT', 'SUCCESS', @meta, NOW()
           )
         '''),
-        parameters: {
-          'uid': userId,
-          'wid': walletId,
-          'amt': amount,
-          'meta': metadata,
-        },
+        parameters: {'uid': userId, 'wid': walletId, 'amt': amount, 'meta': metadata},
       );
 
       return {
@@ -221,7 +229,7 @@ class TransactionService {
   }
 
   // ====================================================================
-  // 3. FUNGSI EXCHANGE (JUAL CRYPTO KE FIAT)
+  // 3. FUNGSI EXCHANGE (JUAL CRYPTO KE FIAT - Manual)
   // ====================================================================
   Future<Map<String, dynamic>> exchange({
     required int userId,
@@ -229,14 +237,11 @@ class TransactionService {
     required double amount, 
   }) async {
     return await _db.connection.runTx<Map<String, dynamic>>((session) async {
-      
-      // A. Ambil Harga Kripto
       double pricePerCoin = cryptoPrices[symbol.toUpperCase()] ?? 0.0;
       if (pricePerCoin == 0) throw Exception("Aset $symbol tidak didukung.");
 
       double totalFiat = amount * pricePerCoin; 
 
-      // B. Cek & Potong Saldo Crypto
       final cryptoRes = await session.execute(
         Sql.named("SELECT id, balance FROM crypto_wallets WHERE user_id = @uid AND symbol = @sym FOR UPDATE"),
         parameters: {'uid': userId, 'sym': symbol}
@@ -253,7 +258,6 @@ class TransactionService {
         parameters: {'amt': amount, 'cid': cryptoId}
       );
 
-      // C. Cek & Tambah Saldo Fiat
       final fiatRes = await session.execute(
         Sql.named("SELECT id FROM fiat_wallets WHERE user_id = @uid FOR UPDATE"),
         parameters: {'uid': userId}
@@ -267,10 +271,9 @@ class TransactionService {
         parameters: {'amt': totalFiat, 'fid': fiatId}
       );
 
-      // D. CATAT HISTORY (DOUBLE ENTRY)
       final String refId = "EXC-${DateTime.now().millisecondsSinceEpoch}";
 
-      // 1. Catat CRYPTO KELUAR
+      // Crypto Out
       final metaCrypto = jsonEncode({
         'pair': '${symbol.toUpperCase()}/IDR',
         'rate': pricePerCoin,
@@ -278,7 +281,6 @@ class TransactionService {
         'ref_id': refId,
         'description': 'Sold $amount $symbol'
       });
-
       await session.execute(
         Sql.named('''
           INSERT INTO transactions (
@@ -290,7 +292,7 @@ class TransactionService {
         parameters: {'uid': userId, 'cid': cryptoId, 'amt': amount, 'meta': metaCrypto},
       );
 
-      // 2. Catat FIAT MASUK
+      // Fiat In
       final metaFiat = jsonEncode({
         'pair': '${symbol.toUpperCase()}/IDR',
         'rate': pricePerCoin,
@@ -298,7 +300,6 @@ class TransactionService {
         'ref_id': refId,
         'description': 'Received IDR from selling $symbol'
       });
-
       await session.execute(
         Sql.named('''
           INSERT INTO transactions (
@@ -320,43 +321,39 @@ class TransactionService {
   }
 
   // ====================================================================
-  // 4. FUNGSI BUY (BELI CRYPTO PAKAI FIAT) - POSISI DIPERBAIKI!
+  // 4. FUNGSI BUY (BELI CRYPTO PAKAI FIAT)
   // ====================================================================
   Future<Map<String, dynamic>> buyCrypto({
     required int userId,
     required String symbol, 
-    required double fiatAmount, // Input dalam Rupiah
+    required double fiatAmount, 
   }) async {
     return await _db.connection.runTx<Map<String, dynamic>>((session) async {
       
-      // A. Ambil Harga Kripto
       double pricePerCoin = cryptoPrices[symbol.toUpperCase()] ?? 0.0;
       if (pricePerCoin == 0) throw Exception("Aset $symbol tidak didukung.");
 
-      // Hitung dapat berapa koin
       double cryptoReceived = fiatAmount / pricePerCoin; 
 
-      // B. Cek & Potong Saldo FIAT (Lock Row)
+      // Cek Fiat
       final fiatRes = await session.execute(
         Sql.named("SELECT id, balance FROM fiat_wallets WHERE user_id = @uid FOR UPDATE"),
         parameters: {'uid': userId}
       );
-      
       if (fiatRes.isEmpty) throw Exception("Wallet Fiat tidak ditemukan.");
       final fiatId = fiatRes.first[0];
       final currentFiat = double.parse(fiatRes.first[1].toString());
 
       if (currentFiat < fiatAmount) {
-         throw Exception("Saldo Rupiah tidak cukup. Punya: $currentFiat, Butuh: $fiatAmount");
+         throw Exception("Saldo Rupiah tidak cukup.");
       }
 
-      // UPDATE FIAT (KURANG)
       await session.execute(
         Sql.named('UPDATE fiat_wallets SET balance = balance - @amt::numeric WHERE id = @fid'),
         parameters: {'amt': fiatAmount, 'fid': fiatId}
       );
 
-      // C. Cek & Tambah Saldo CRYPTO (Lock Row)
+      // Cek Crypto Wallet
       final cryptoRes = await session.execute(
         Sql.named("SELECT id FROM crypto_wallets WHERE user_id = @uid AND symbol = @sym FOR UPDATE"),
         parameters: {'uid': userId, 'sym': symbol}
@@ -364,7 +361,6 @@ class TransactionService {
 
       int cryptoId;
       if (cryptoRes.isEmpty) {
-        // Jika belum punya, buat wallet crypto baru
         await session.execute(
            Sql.named("INSERT INTO crypto_wallets (user_id, symbol, balance) VALUES (@uid, @sym, 0)"),
            parameters: {'uid': userId, 'sym': symbol}
@@ -378,24 +374,20 @@ class TransactionService {
         cryptoId = cryptoRes.first[0] as int;
       }
 
-      // UPDATE CRYPTO (TAMBAH)
       await session.execute(
         Sql.named('UPDATE crypto_wallets SET balance = balance + @amt::numeric WHERE id = @cid'),
         parameters: {'amt': cryptoReceived, 'cid': cryptoId}
       );
 
-      // D. CATAT HISTORY
+      // Log Fiat Out
       final String refId = "BUY-${DateTime.now().millisecondsSinceEpoch}";
-
-      // 1. Catat FIAT KELUAR (Bayar)
       final metaFiat = jsonEncode({
         'pair': '${symbol.toUpperCase()}/IDR',
         'rate': pricePerCoin,
         'action': 'BUY',
         'ref_id': refId,
-        'description': 'Membeli $cryptoReceived $symbol' // Metadata diperbaiki
+        'description': 'Membeli $cryptoReceived $symbol'
       });
-
       await session.execute(
         Sql.named('''
           INSERT INTO transactions (
@@ -407,7 +399,7 @@ class TransactionService {
         parameters: {'uid': userId, 'fid': fiatId, 'amt': fiatAmount, 'meta': metaFiat},
       );
 
-      // 2. Catat CRYPTO MASUK (Terima)
+      // Log Crypto In
       final metaCrypto = jsonEncode({
         'pair': '${symbol.toUpperCase()}/IDR',
         'rate': pricePerCoin,
@@ -415,7 +407,6 @@ class TransactionService {
         'ref_id': refId,
         'description': 'Menerima $symbol dari Pembelian'
       });
-
       await session.execute(
         Sql.named('''
           INSERT INTO transactions (
@@ -437,7 +428,7 @@ class TransactionService {
   }
 
   // ====================================================================
-  // 5. FUNGSI GET HISTORY (UPDATED FOR BUY & SELL)
+  // 5. FUNGSI GET HISTORY (SMART MAPPING)
   // ====================================================================
   Future<List<Map<String, dynamic>>> getHistory(int userId) async {
     try {
@@ -494,14 +485,13 @@ class TransactionService {
           if (meta['is_legacy'] == true) {
              description = "Riwayat Lama";
           } else {
-             description = "${meta['bank_name'] ?? '-'} - ${meta['account_number'] ?? '-'}";
+             description = "${meta['bank_name']?.toString() ?? '-'} - ${meta['account_number']?.toString() ?? '-'}";
           }
         } else if (type == 'TOPUP') {
           title = "Top Up";
           description = meta['provider']?.toString() ?? 'System';
           
         } else if (type == 'EXCHANGE') {
-          // --- LOGIKA TAMPILAN BUY & SELL ---
           final pair = meta['pair']?.toString() ?? '';
           
           if (meta['action'] == 'SELL') {
@@ -509,7 +499,7 @@ class TransactionService {
              description = "Jual ${row[1]} ke IDR"; 
           } else if (meta['action'] == 'BUY') {
              title = "Beli Crypto";
-             description = meta['description']?.toString() ?? "Beli $pair"; // Menampilkan deskripsi dari metadata
+             description = meta['description']?.toString() ?? "Beli $pair";
           } else {
              title = "Exchange";
              description = "Terima IDR dari $pair";
@@ -534,5 +524,4 @@ class TransactionService {
       throw Exception("Gagal memuat riwayat: $e");
     }
   }
-
-} // <--- KURUNG TUTUP CLASS YANG BENAR ADA DISINI
+}
