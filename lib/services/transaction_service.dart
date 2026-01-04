@@ -202,7 +202,7 @@ class TransactionService {
 
       // 2. UPDATE SALDO
       await session.execute(
-        Sql.named('UPDATE fiat_wallets SET balance = 777 - @amt::numeric WHERE id = @wid'),
+        Sql.named('UPDATE fiat_wallets SET balance = balance - @amt::numeric WHERE id = @wid'),
         parameters: {'amt': amount, 'wid': walletId},
       );
 
@@ -243,14 +243,10 @@ class TransactionService {
   // ====================================================================
   Future<List<Map<String, dynamic>>> getHistory(int userId) async {
     try {
-      // Kita gunakan UNION ALL untuk menggabungkan 3 sumber data:
-      // 1. Transactions (Tabel Baru)
-      // 2. Payments (Tabel Lama)
-      // 3. Withdrawals (Tabel Lama - Jika ada)
-      
       final sql = '''
         SELECT * FROM (
             -- 1. DATA DARI TABEL BARU (TRANSACTIONS)
+            -- Ini sudah JSONB, jadi aman
             SELECT 
                 id::text, 
                 amount, 
@@ -264,7 +260,7 @@ class TransactionService {
 
             UNION ALL
 
-            -- 2. DATA LAMA DARI TABEL PAYMENTS (Kita format agar mirip tabel baru)
+            -- 2. DATA LAMA DARI PAYMENTS
             SELECT 
                 id::text, 
                 amount, 
@@ -272,18 +268,18 @@ class TransactionService {
                 'FIAT' as wallet_type, 
                 status, 
                 created_at, 
-                -- Kita buat JSON palsu dari kolom deskripsi lama agar kode tidak error
+                -- 🔥 PERBAIKAN DISINI: Tambahkan ::jsonb
                 json_build_object(
                     'merchant_name', description, 
                     'note', note,
                     'is_legacy', true
-                ) as metadata
+                )::jsonb as metadata 
             FROM payments 
             WHERE user_id = @uid
 
             UNION ALL
 
-            -- 3. DATA LAMA DARI TABEL WITHDRAWALS (Jika tabel ini masih ada datanya)
+            -- 3. DATA LAMA DARI WITHDRAWALS
             SELECT 
                 id::text, 
                 amount, 
@@ -291,12 +287,13 @@ class TransactionService {
                 'FIAT' as wallet_type, 
                 status, 
                 created_at, 
+                -- 🔥 PERBAIKAN DISINI: Tambahkan ::jsonb
                 json_build_object(
-                    'bank_name', 'Bank Lain', -- Atau ambil dari kolom jika ada
+                    'bank_name', 'Bank Lain', 
                     'account_number', '-',
                     'note', 'Legacy Withdrawal',
                     'is_legacy', true
-                ) as metadata
+                )::jsonb as metadata
             FROM withdrawals 
             WHERE user_id = @uid
         ) as combined_history
@@ -335,13 +332,11 @@ class TransactionService {
         String note = meta['note']?.toString() ?? '-';
 
         if (type == 'PAYMENT') {
-          // Jika data lama, ambil dari metadata buatan kita tadi
           title = meta['merchant_name']?.toString() ?? 'Merchant Payment';
           description = "Payment via $walletType";
           if (meta['is_split'] == true) description += " (Split)";
         } else if (type == 'WITHDRAWAL') {
           title = "Withdraw / Transfer";
-          // Cek apakah ini data lama atau baru
           if (meta['is_legacy'] == true) {
              description = "Riwayat Lama";
           } else {
@@ -367,7 +362,6 @@ class TransactionService {
       
     } catch (e) {
       print("ERROR GET HISTORY: $e");
-      // Jika error karena tabel withdrawals sudah dihapus, hapus bagian UNION withdrawals
       throw Exception("Gagal memuat riwayat: $e");
     }
   }
