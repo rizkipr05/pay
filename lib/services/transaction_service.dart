@@ -228,7 +228,7 @@ class TransactionService {
   }
 
   // ====================================================================
-  // 3. FUNGSI EXCHANGE (JUAL CRYPTO KE FIAT) - NEW!
+  // 3. FUNGSI EXCHANGE (JUAL CRYPTO KE FIAT)
   // ====================================================================
   Future<Map<String, dynamic>> exchange({
     required int userId,
@@ -327,60 +327,140 @@ class TransactionService {
   }
 
   // ====================================================================
-  // 4. FUNGSI GET HISTORY (UPDATED FOR EXCHANGE LOGIC)
+  // 4. FUNGSI BUY (BELI CRYPTO PAKAI FIAT) - POSISI DIPERBAIKI!
+  // ====================================================================
+  Future<Map<String, dynamic>> buyCrypto({
+    required int userId,
+    required String symbol, 
+    required double fiatAmount, // Input dalam Rupiah
+  }) async {
+    return await _db.connection.runTx<Map<String, dynamic>>((session) async {
+      
+      // A. Ambil Harga Kripto
+      double pricePerCoin = cryptoPrices[symbol.toUpperCase()] ?? 0.0;
+      if (pricePerCoin == 0) throw Exception("Aset $symbol tidak didukung.");
+
+      // Hitung dapat berapa koin
+      double cryptoReceived = fiatAmount / pricePerCoin; 
+
+      // B. Cek & Potong Saldo FIAT (Lock Row)
+      final fiatRes = await session.execute(
+        Sql.named("SELECT id, balance FROM fiat_wallets WHERE user_id = @uid FOR UPDATE"),
+        parameters: {'uid': userId}
+      );
+      
+      if (fiatRes.isEmpty) throw Exception("Wallet Fiat tidak ditemukan.");
+      final fiatId = fiatRes.first[0];
+      final currentFiat = double.parse(fiatRes.first[1].toString());
+
+      if (currentFiat < fiatAmount) {
+         throw Exception("Saldo Rupiah tidak cukup. Punya: $currentFiat, Butuh: $fiatAmount");
+      }
+
+      // UPDATE FIAT (KURANG)
+      await session.execute(
+        Sql.named('UPDATE fiat_wallets SET balance = balance - @amt::numeric WHERE id = @fid'),
+        parameters: {'amt': fiatAmount, 'fid': fiatId}
+      );
+
+      // C. Cek & Tambah Saldo CRYPTO (Lock Row)
+      final cryptoRes = await session.execute(
+        Sql.named("SELECT id FROM crypto_wallets WHERE user_id = @uid AND symbol = @sym FOR UPDATE"),
+        parameters: {'uid': userId, 'sym': symbol}
+      );
+
+      int cryptoId;
+      if (cryptoRes.isEmpty) {
+        // Jika belum punya, buat wallet crypto baru
+        await session.execute(
+           Sql.named("INSERT INTO crypto_wallets (user_id, symbol, balance) VALUES (@uid, @sym, 0)"),
+           parameters: {'uid': userId, 'sym': symbol}
+        );
+        final newWallet = await session.execute(
+           Sql.named("SELECT id FROM crypto_wallets WHERE user_id = @uid AND symbol = @sym"),
+           parameters: {'uid': userId, 'sym': symbol}
+        );
+        cryptoId = newWallet.first[0] as int;
+      } else {
+        cryptoId = cryptoRes.first[0] as int;
+      }
+
+      // UPDATE CRYPTO (TAMBAH)
+      await session.execute(
+        Sql.named('UPDATE crypto_wallets SET balance = balance + @amt::numeric WHERE id = @cid'),
+        parameters: {'amt': cryptoReceived, 'cid': cryptoId}
+      );
+
+      // D. CATAT HISTORY
+      final String refId = "BUY-${DateTime.now().millisecondsSinceEpoch}";
+
+      // 1. Catat FIAT KELUAR (Bayar)
+      final metaFiat = jsonEncode({
+        'pair': '${symbol.toUpperCase()}/IDR',
+        'rate': pricePerCoin,
+        'action': 'BUY',
+        'ref_id': refId,
+        'description': 'Membeli $cryptoReceived $symbol' // Metadata diperbaiki
+      });
+
+      await session.execute(
+        Sql.named('''
+          INSERT INTO transactions (
+            user_id, wallet_id, wallet_type, amount, type, flow, status, metadata, created_at
+          ) VALUES (
+            @uid, @fid, 'FIAT', @amt::numeric, 'EXCHANGE', 'OUT', 'SUCCESS', @meta, NOW()
+          )
+        '''),
+        parameters: {'uid': userId, 'fid': fiatId, 'amt': fiatAmount, 'meta': metaFiat},
+      );
+
+      // 2. Catat CRYPTO MASUK (Terima)
+      final metaCrypto = jsonEncode({
+        'pair': '${symbol.toUpperCase()}/IDR',
+        'rate': pricePerCoin,
+        'action': 'RECEIVE',
+        'ref_id': refId,
+        'description': 'Menerima $symbol dari Pembelian'
+      });
+
+      await session.execute(
+        Sql.named('''
+          INSERT INTO transactions (
+            user_id, wallet_id, wallet_type, amount, type, flow, status, metadata, created_at
+          ) VALUES (
+            @uid, @cid, 'CRYPTO', @amt::numeric, 'EXCHANGE', 'IN', 'SUCCESS', @meta, NOW()
+          )
+        '''),
+        parameters: {'uid': userId, 'cid': cryptoId, 'amt': cryptoReceived, 'meta': metaCrypto},
+      );
+
+      return {
+        "status": "SUCCESS",
+        "message": "Berhasil membeli $cryptoReceived $symbol",
+        "spent_idr": fiatAmount,
+        "new_crypto_balance": cryptoReceived
+      };
+    });
+  }
+
+  // ====================================================================
+  // 5. FUNGSI GET HISTORY (UPDATED FOR BUY & SELL)
   // ====================================================================
   Future<List<Map<String, dynamic>>> getHistory(int userId) async {
     try {
       final sql = '''
         SELECT * FROM (
-            -- 1. DATA DARI TABEL BARU
-            SELECT 
-                id::text, 
-                amount, 
-                type, 
-                wallet_type, 
-                status, 
-                created_at, 
-                metadata
+            SELECT id::text, amount, type, wallet_type, status, created_at, metadata
             FROM transactions 
             WHERE user_id = @uid
-
             UNION ALL
-
-            -- 2. DATA LAMA DARI PAYMENTS
-            SELECT 
-                id::text, 
-                amount, 
-                'PAYMENT' as type, 
-                'FIAT' as wallet_type, 
-                status, 
-                created_at, 
-                json_build_object(
-                    'merchant_name', description, 
-                    'note', note,
-                    'is_legacy', true
-                )::jsonb as metadata 
-            FROM payments 
-            WHERE user_id = @uid
-
+            SELECT id::text, amount, 'PAYMENT', 'FIAT', status, created_at, 
+            json_build_object('merchant_name', description, 'note', note, 'is_legacy', true)::jsonb 
+            FROM payments WHERE user_id = @uid
             UNION ALL
-
-            -- 3. DATA LAMA DARI WITHDRAWALS
-            SELECT 
-                id::text, 
-                amount, 
-                'WITHDRAWAL' as type, 
-                'FIAT' as wallet_type, 
-                status, 
-                created_at, 
-                json_build_object(
-                    'bank_name', 'Bank Lain', 
-                    'account_number', '-',
-                    'note', 'Legacy Withdrawal',
-                    'is_legacy', true
-                )::jsonb as metadata
-            FROM withdrawals 
-            WHERE user_id = @uid
+            SELECT id::text, amount, 'WITHDRAWAL', 'FIAT', status, created_at, 
+            json_build_object('bank_name', 'Bank Lain', 'account_number', '-', 'note', 'Legacy Withdrawal', 'is_legacy', true)::jsonb
+            FROM withdrawals WHERE user_id = @uid
         ) as combined_history
         ORDER BY created_at DESC;
       ''';
@@ -398,15 +478,11 @@ class TransactionService {
         final status = row[4]?.toString() ?? 'PENDING';
         final dateRaw = row[5] as DateTime;
 
-        // Safe JSON Parsing
         Map<String, dynamic> meta = {};
         final rawMeta = row[6];
-
         if (rawMeta != null) {
           if (rawMeta is String) {
-            try {
-              meta = jsonDecode(rawMeta) as Map<String, dynamic>;
-            } catch (_) {}
+            try { meta = jsonDecode(rawMeta) as Map<String, dynamic>; } catch (_) {}
           } else if (rawMeta is Map) {
             meta = Map<String, dynamic>.from(rawMeta);
           }
@@ -432,12 +508,17 @@ class TransactionService {
           description = meta['provider']?.toString() ?? 'System';
           
         } else if (type == 'EXCHANGE') {
-          // --- LOGIKA BARU UNTUK EXCHANGE ---
-          title = "Jual Crypto";
-          final pair = meta['pair'] ?? '';
+          // --- LOGIKA TAMPILAN BUY & SELL ---
+          final pair = meta['pair']?.toString() ?? '';
+          
           if (meta['action'] == 'SELL') {
-             description = "Jual ${row[1]} ke IDR"; // e.g. "Jual 0.001 ke IDR"
+             title = "Jual Crypto";
+             description = "Jual ${row[1]} ke IDR"; 
+          } else if (meta['action'] == 'BUY') {
+             title = "Beli Crypto";
+             description = meta['description']?.toString() ?? "Beli $pair"; // Menampilkan deskripsi dari metadata
           } else {
+             title = "Exchange";
              description = "Terima IDR dari $pair";
           }
         }
@@ -460,4 +541,5 @@ class TransactionService {
       throw Exception("Gagal memuat riwayat: $e");
     }
   }
-}
+
+} // <--- KURUNG TUTUP CLASS YANG BENAR ADA DISINI
