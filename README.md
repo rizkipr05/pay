@@ -84,7 +84,19 @@ Buka:
 
 `http://localhost:5500/admin.html`
 
-## 6. Fitur Currency di Dashboard Admin
+## 6. Demo Login
+
+Kredensial demo untuk halaman `frontend_mock/login.html`:
+
+- Email: `admin@qryptopay.com`
+- Password: `admin12345`
+
+Kredensial user dari data `backup.sql`:
+
+- Email: `demo@qryptopay.com` | Password: `hash123`
+- Email: `sultan@crypto.com` | Password: `123456`
+
+## 7. Fitur Currency di Dashboard Admin
 
 Frontend admin mendukung pilihan mata uang:
 
@@ -96,7 +108,7 @@ Frontend admin mendukung pilihan mata uang:
 
 Rate kurs diambil live dari API publik (base IDR), dengan fallback rate lokal jika API gagal.
 
-## 7. Troubleshooting
+## 8. Troubleshooting
 
 ### `database "qryptopay_db" does not exist`
 - Buat database dulu, lalu import `backup.sql`.
