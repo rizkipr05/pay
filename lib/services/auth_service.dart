@@ -11,13 +11,10 @@ class AuthService {
     required String email,
     required String password,
   }) async {
-    
-    // 1. QUERY PERBAIKAN (PENTING!)
-    // Kita panggil 'username' (sesuai DB Railway)
-    // Kita panggil 'password' (sesuai DB Railway)
-    // Kita panggil 'role' (sesuai DB Railway)
     final result = await _db.connection.execute(
-      Sql.named("SELECT id, username, email, password, role FROM users WHERE email = @email"),
+      Sql.named(
+        'SELECT id, full_name, email, password_hash, role, kyc_level FROM users WHERE email = @email',
+      ),
       parameters: {'email': email},
     );
 
@@ -28,22 +25,20 @@ class AuthService {
 
     final user = result.first.toColumnMap();
 
-    // 3. CEK PASSWORD
-    // Kita bandingkan kolom 'password' dari DB dengan input user
-    if (user['password'].toString().trim() != password.trim()) {
+    // Password disimpan di kolom password_hash (sementara compare plain-text).
+    if (user['password_hash'].toString().trim() != password.trim()) {
       throw Exception("Password salah.");
     }
 
-    // 4. MAPPING DATA (RAHASIA SUKSESNYA DI SINI)
-    // Frontend HP minta 'full_name', jadi kita isi dengan data 'username' dari DB
     return {
       'status': 'SUCCESS',
       'message': 'Login Berhasil',
       'data': {
         'id': user['id'],
-        'full_name': user['username'], // <-- Ini kuncinya! DB(username) -> HP(full_name)
+        'full_name': user['full_name'],
         'email': user['email'],
-        'kyc_level': user['role'],     // <-- Mapping role jadi kyc_level
+        'role': user['role'],
+        'kyc_level': user['kyc_level'],
       }
     };
   }

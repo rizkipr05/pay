@@ -13,13 +13,15 @@ class PostgresClient {
 
   // --- CONSTRUCTOR (Jalan saat pertama kali server nyala) ---
   PostgresClient._internal() {
-    final dbHost = Platform.environment['DB_HOST'] ?? 'postgres.railway.internal';
-    final dbPort = int.tryParse(Platform.environment['DB_PORT'] ?? '5432') ?? 5432;
-    final dbName = Platform.environment['DB_NAME'] ?? 'qryptopay_db';
-    final dbUser = Platform.environment['DB_USER'] ?? 'postgres';
-    final dbPass = Platform.environment['DB_PASS'] ?? 'password';
+    final env = _loadEnvWithFallback();
 
-    print("🏊 Membuat Pool Database ke $dbHost...");
+    final dbHost = env['DB_HOST'] ?? 'localhost';
+    final dbPort = int.tryParse(env['DB_PORT'] ?? '5432') ?? 5432;
+    final dbName = env['DB_NAME'] ?? 'qryptopay_db';
+    final dbUser = env['DB_USER'] ?? 'postgres';
+    final dbPass = env['DB_PASS'] ?? 'password';
+
+    print("🏊 Membuat Pool Database ke $dbHost:$dbPort/$dbName...");
 
     try {
       // ✅ FIX: Inisialisasi _pool DISINI, bukan di function lain
@@ -34,7 +36,8 @@ class PostgresClient {
           ),
         ],
         settings: PoolSettings(
-          maxConnectionCount: 5, 
+          maxConnectionCount: 5,
+          sslMode: SslMode.disable,
         ),
       );
     } catch (e) {
@@ -53,5 +56,40 @@ class PostgresClient {
   // Helper untuk kodingan lama
   Future<Result> query(String sql, {Map<String, dynamic>? params}) async {
     return _pool.execute(Sql.named(sql), parameters: params);
+  }
+
+  Map<String, String> _loadEnvWithFallback() {
+    final env = <String, String>{...Platform.environment};
+    final probeRoots = <Directory>{
+      Directory.current,
+      File.fromUri(Platform.script).parent,
+    };
+
+    for (final root in probeRoots) {
+      var dir = root;
+      for (var i = 0; i < 8; i++) {
+        final file = File('${dir.path}/.env');
+        if (file.existsSync()) {
+          for (final rawLine in file.readAsLinesSync()) {
+            final line = rawLine.trim();
+            if (line.isEmpty || line.startsWith('#')) continue;
+
+            final separator = line.indexOf('=');
+            if (separator <= 0) continue;
+
+            final key = line.substring(0, separator).trim();
+            final value = line.substring(separator + 1).trim();
+            if (key.isNotEmpty) env[key] = value;
+          }
+          return env;
+        }
+
+        final parent = dir.parent;
+        if (parent.path == dir.path) break;
+        dir = parent;
+      }
+    }
+
+    return env;
   }
 }

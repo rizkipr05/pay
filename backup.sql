@@ -2,7 +2,6 @@
 -- PostgreSQL database dump
 --
 
-\restrict r0W8X7VHQ4nEcEZHt8HgIMYjyvoXwwSqA3bIMQg3mZvW53wEQaBVODaghoaDWYt
 
 -- Dumped from database version 17.6 (Debian 17.6-1)
 -- Dumped by pg_dump version 17.6 (Debian 17.6-1)
@@ -570,6 +569,4 @@ ALTER TABLE ONLY public.payments
 --
 -- PostgreSQL database dump complete
 --
-
-\unrestrict r0W8X7VHQ4nEcEZHt8HgIMYjyvoXwwSqA3bIMQg3mZvW53wEQaBVODaghoaDWYt
 
