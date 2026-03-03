@@ -1,126 +1,176 @@
-# QryptoPay Backend
+# QryptoPay Backend (Panduan Lengkap Windows)
 
-Backend API QryptoPay menggunakan Dart Frog + PostgreSQL, dengan frontend mock admin (`frontend_mock/admin.html`).
+Project ini adalah backend API QryptoPay menggunakan Dart Frog + PostgreSQL, plus frontend mock di `frontend_mock/`.
 
-## 1. Prasyarat
+## 1. Software yang Wajib Diinstall
 
-- Dart SDK 3.x
-- PostgreSQL (local)
-- `psql` client
-- Python 3 (untuk serve frontend static)
+1. Dart SDK 3.x  
+   Download: https://dart.dev/get-dart
+2. PostgreSQL (server + psql + pgAdmin)  
+   Download: https://www.postgresql.org/download/windows/
+3. Python 3.x (untuk menjalankan frontend mock)  
+   Download: https://www.python.org/downloads/windows/
 
-## 2. Konfigurasi Environment
+Setelah install, cek di Command Prompt (`cmd`):
 
-Buat/cek file `.env` di root project:
+```bat
+dart --version
+psql --version
+python --version
+```
+
+Jika ada yang "not recognized", restart terminal/Windows lalu cek lagi.
+
+## 2. Buka Project
+
+1. Extract / clone project.
+2. Buka terminal di folder project `pay` (folder yang berisi `pubspec.yaml`).
+3. Pastikan file penting ada:
+   - `pubspec.yaml`
+   - `.env`
+   - `backup.sql`
+
+## 3. Setup File `.env`
+
+Isi `.env` di root project seperti ini (sesuaikan password PostgreSQL di laptop client):
 
 ```env
-DB_HOST=127.0.0.1
+DB_HOST=localhost
 DB_PORT=5432
 DB_NAME=qryptopay_db
 DB_USER=postgres
-DB_PASS=your_password
+DB_PASS=ISI_PASSWORD_POSTGRES_ANDA
 
-PORT=8081
+PORT=8080
 ENV=development
 ```
 
-## 3. Buat Database dan Import Data
+Catatan:
+- `DB_PASS` harus sama dengan password user `postgres` saat instalasi PostgreSQL.
+- Jika ingin backend jalan di port lain, ubah `PORT`.
 
-### Buat database
+## 4. Setup Database PostgreSQL (Windows)
 
-```bash
-PGPASSWORD='your_password' psql -h 127.0.0.1 -p 5432 -U postgres -c "CREATE DATABASE qryptopay_db;"
+Gunakan salah satu cara di bawah.
+
+### Opsi A (Paling aman): pakai `psql`
+
+1. Buka `cmd`.
+2. Buat database:
+
+```bat
+set PGPASSWORD=ISI_PASSWORD_POSTGRES_ANDA
+psql -h localhost -p 5432 -U postgres -c "CREATE DATABASE qryptopay_db;"
 ```
 
-### Import dump
+3. Masih di folder project `pay`, import dump:
 
-```bash
-cd /home/rizky/Documents/Backend-Qryptopay
-PGPASSWORD='your_password' psql -h 127.0.0.1 -p 5432 -U postgres -d qryptopay_db -f backup.sql
+```bat
+psql -h localhost -p 5432 -U postgres -d qryptopay_db -f backup.sql
 ```
 
-### Verifikasi cepat
+4. Verifikasi tabel:
 
-```bash
-PGPASSWORD='your_password' psql -h 127.0.0.1 -p 5432 -U postgres -d qryptopay_db -c "\dt"
-PGPASSWORD='your_password' psql -h 127.0.0.1 -p 5432 -U postgres -d qryptopay_db -c "select count(*) from public.users; select count(*) from public.payments; select count(*) from public.transactions;"
+```bat
+psql -h localhost -p 5432 -U postgres -d qryptopay_db -c "\dt"
 ```
 
-Target minimal:
-- `users`: 2
-- `payments`: 6
-- `transactions`: 2
+### Opsi B: pakai pgAdmin
 
-## 4. Jalankan Backend
+1. Buka pgAdmin, login pakai password PostgreSQL.
+2. Klik kanan `Databases` > `Create` > `Database...`.
+3. Nama database: `qryptopay_db`, lalu `Save`.
+4. Klik menu `Tools` > `Query Tool` (untuk cek saja, bukan import dump besar).
+5. Untuk import `backup.sql` tetap disarankan pakai `psql` (Opsi A), karena lebih stabil untuk file dump.
 
-```bash
-cd /home/rizky/Documents/Backend-Qryptopay
+## 5. Install Dependency Project
+
+Di folder project `pay`:
+
+```bat
 dart pub get
-~/.pub-cache/bin/dart_frog dev --port 8081
+dart pub global activate dart_frog_cli
 ```
 
-Cek endpoint:
+Jika perintah `dart_frog` tidak dikenali, jalankan via:
 
-```bash
-curl -H "x-admin-key: RAHASIA_QARYPTOPAY" http://localhost:8081/api/v1/admin/dashboard
+```bat
+dart pub global run dart_frog_cli:dart_frog --version
 ```
 
-## 5. Jalankan Frontend Mock
+## 6. Jalankan Backend
 
-Pastikan di `frontend_mock/admin.html`:
+Di folder project `pay`:
+
+```bat
+dart_frog dev --port 8080
+```
+
+Kalau `dart_frog` tidak terbaca, pakai:
+
+```bat
+dart pub global run dart_frog_cli:dart_frog dev --port 8080
+```
+
+API akan jalan di:
+
+`http://localhost:8080`
+
+## 7. Test Backend Cepat
+
+Buka browser:
+
+- `http://localhost:8080/`
+
+Atau test endpoint admin (PowerShell):
+
+```powershell
+Invoke-WebRequest -Uri "http://localhost:8080/api/v1/admin/dashboard" -Headers @{"x-admin-key"="RAHASIA_QARYPTOPAY"}
+```
+
+## 8. Jalankan Frontend Mock
+
+1. Pastikan `frontend_mock/admin.html` memakai:
 
 ```js
-const BASE_URL = 'http://localhost:8081';
+const BASE_URL = 'http://localhost:8080';
 ```
 
-Lalu jalankan:
+2. Buka terminal baru, lalu:
 
-```bash
-cd /home/rizky/Documents/Backend-Qryptopay/frontend_mock
-python3 -m http.server 5500
+```bat
+cd frontend_mock
+python -m http.server 5500
 ```
 
-Buka:
+3. Buka browser:
 
-`http://localhost:5500/admin.html`
+- `http://localhost:5500/admin.html`
+- `http://localhost:5500/login.html`
 
-## 6. Demo Login
+## 9. Akun Demo
 
-Kredensial demo untuk halaman `frontend_mock/login.html`:
+- Admin:
+  - Email: `admin@qryptopay.com`
+  - Password: `admin12345`
+- User:
+  - Email: `demo@qryptopay.com` | Password: `hash123`
+  - Email: `sultan@crypto.com` | Password: `123456`
 
-- Email: `admin@qryptopay.com`
-- Password: `admin12345`
-
-Kredensial user dari data `backup.sql`:
-
-- Email: `demo@qryptopay.com` | Password: `hash123`
-- Email: `sultan@crypto.com` | Password: `123456`
-
-## 7. Fitur Currency di Dashboard Admin
-
-Frontend admin mendukung pilihan mata uang:
-
-- IDR
-- JPY
-- USD
-- THB
-- MYR
-
-Rate kurs diambil live dari API publik (base IDR), dengan fallback rate lokal jika API gagal.
-
-## 8. Troubleshooting
+## 10. Troubleshooting Umum
 
 ### `database "qryptopay_db" does not exist`
-- Buat database dulu, lalu import `backup.sql`.
+Database belum dibuat. Jalankan langkah create database dulu.
+
+### `password authentication failed for user "postgres"`
+Password di `.env` / `PGPASSWORD` tidak sama dengan password PostgreSQL.
 
 ### `relation "users" does not exist`
-- Import belum sukses atau masuk ke DB lain.
+Import `backup.sql` belum berhasil atau masuk ke database lain.
 
-### `syntax error at or near "4"` saat import di pgAdmin Query Tool
-- Jalankan import pakai `psql -f backup.sql`, bukan Query Tool.
+### `dart_frog is not recognized`
+Pakai:
+`dart pub global run dart_frog_cli:dart_frog dev --port 8080`
 
-### `Failed host lookup: 'postgres.railway.internal'`
-- Pastikan `.env` benar dan backend direstart.
-
-### `Server does not support SSL, but it was required`
-- Koneksi lokal PostgreSQL sudah diset non-SSL pada service client project.
+### `python is not recognized`
+Install ulang Python lalu centang opsi "Add Python to PATH".
